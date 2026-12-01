@@ -11,6 +11,7 @@
 </head>
 <body>
 	<main class="content">
+		<div id="manager-banners"></div>
 		<div class="page-head">
 			<div><h1 id="t-title"></h1><p class="sub" id="t-sub"></p></div>
 			<div class="head-actions" id="t-actions"></div>
@@ -19,6 +20,7 @@
 			<div class="stack">
 				<section class="request hidden" id="request"></section>
 				<section class="card" id="t-main"></section>
+				<section class="card fix-block hidden" id="t-fix"></section>
 				<section class="card">
 					<h3 class="sec" style="margin-bottom:20px" id="comments-title"></h3>
 					<div id="comments"></div>
@@ -59,7 +61,8 @@
 	</div>
 	<script src="js/store.js"></script>
 	<script src="js/ui.js"></script>
-	<script src="js/dispatch.js"></script>
+	<script src="js/workflow.js"></script>
+	<script src="js/ticket-view.js"></script>
 	<script src="js/pages/ticket.js"></script>
 </body>
 </html>

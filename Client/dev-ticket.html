@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Тикет — Контур</title>
+	<link rel="preconnect" href="https://fonts.googleapis.com">
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+	<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+	<main class="content">
+		<div class="banners" id="banners"></div>
+		<div class="page-head">
+			<div><h1 id="t-title"></h1><p class="sub" id="t-sub"></p></div>
+			<div class="head-actions" id="t-actions"></div>
+		</div>
+		<div class="ticket-layout">
+			<div class="stack">
+				<section class="card" id="t-main"></section>
+				<section class="card fix-block hidden" id="t-fix"></section>
+				<section class="card">
+					<h3 class="sec" style="margin-bottom:20px" id="comments-title"></h3>
+					<div id="comments"></div>
+					<form class="comment-box" id="comment-form"><input class="input" id="comment-input" placeholder="Добавить комментарий..." aria-label="Комментарий" autocomplete="off"><button type="submit" aria-label="Отправить"><svg class="i" viewBox="0 0 24 24"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4z"/></svg></button></form>
+				</section>
+			</div>
+			<aside class="stack">
+				<section class="card props" id="t-props"></section>
+				<section class="card"><h2 style="margin-bottom:16px">История</h2><div id="t-history"></div></section>
+			</aside>
+		</div>
+	</main>
+
+	<div class="overlay" id="modal-finish" role="dialog" aria-modal="true" aria-labelledby="modal-finish-t">
+		<div class="modal">
+			<div class="modal-head"><h2 id="modal-finish-t">Отправить на проверку?</h2><button class="modal-x" type="button" data-close aria-label="Закрыть"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+			<p class="lead" id="fin-lead"></p>
+			<div class="field" id="fin-result-field"><label for="fin-result">Результат работы *</label><textarea class="textarea" id="fin-result"></textarea><div class="field-error">Заполните поле</div></div>
+			<label style="display:block;font-size:13px;font-weight:500;margin-bottom:8px">Ссылки на коммиты/MR *</label>
+			<div class="link-list" id="fin-links"></div>
+			<button class="link-add" id="fin-add-link" type="button">+ Добавить ссылку</button>
+			<div class="field" id="fin-version-field"><label for="fin-version">Версия релиза *</label><input class="input" id="fin-version" autocomplete="off"><div class="field-error">Заполните поле</div></div>
+			<div class="alert alert-info" style="margin-top:0"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.8v.1"/></svg><div><b>Новый статус — «На проверке»</b><span id="fin-notice"></span></div></div>
+			<div class="modal-foot"><button class="btn" type="button" data-close>Отмена</button><button class="btn btn-primary" id="fin-submit" type="button">Отправить тестировщику</button></div>
+		</div>
+	</div>
+	<div class="overlay" id="modal-move" role="dialog" aria-modal="true" aria-labelledby="modal-move-t">
+		<div class="modal">
+			<div class="modal-head"><h2 id="modal-move-t">Перенести срок</h2><button class="modal-x" type="button" data-close aria-label="Закрыть"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+			<p class="lead" id="move-lead"></p>
+			<div class="field" id="move-date-field"><label for="move-date">Новая дата *</label><input class="input" type="date" id="move-date"><div class="field-error"></div></div>
+			<div class="field" id="move-time-field"><label for="move-time">Новое время *</label><input class="input" type="time" id="move-time"><div class="field-error"></div></div>
+			<div class="field" id="move-reason-field"><label for="move-reason">Обоснование *</label><textarea class="textarea" id="move-reason"></textarea><div class="field-error"></div></div>
+			<p class="attempt-note" id="move-attempts"></p>
+			<div class="modal-foot"><button class="btn" type="button" data-close>Отмена</button><button class="btn btn-primary" id="move-submit" type="button">Отправить</button></div>
+		</div>
+	</div>
+	<script src="js/store.js"></script>
+	<script src="js/ui.js"></script>
+	<script src="js/workflow.js"></script>
+	<script src="js/ticket-view.js"></script>
+	<script src="js/pages/dev-ticket.js"></script>
+</body>
+</html>

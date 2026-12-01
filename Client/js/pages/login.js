@@ -7,12 +7,10 @@ const copy = {
 	login: { title: 'Вход в систему', sub: 'Введите почту и пароль, чтобы продолжить работу.' },
 	register: { title: 'Регистрация', sub: 'Создайте аккаунт, чтобы работать с проектами и тикетами.' }
 };
-let mode = 'login';
 
 const setMode = next => {
-	mode = next;
 	Object.keys(forms).forEach(key => forms[key].classList.toggle('hidden', key !== next));
-	$$('[data-mode]').forEach(a => a.classList.toggle('active', a.dataset.mode === next));
+	$$('[data-mode]').forEach(a => a.classList.toggle('active', a.dataset.mode === next && a.closest('.auth-tabs') !== null));
 	$('#auth-title').textContent = copy[next].title;
 	$('#auth-sub').textContent = copy[next].sub;
 	$('#auth-error').classList.add('hidden');

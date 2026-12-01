@@ -191,18 +191,26 @@ const Shell = (() => {
 				{ key: 'settings', href: 'project-settings.html', label: 'Настройки', icon: 'settings' }];
 		}
 		if (role === 'tester') return [projects, { key: 'tickets', href: 'my-tickets.html', label: 'Тикеты', icon: 'tickets' }];
+		if (role === 'developer') return [projects, { key: 'tickets', href: 'dev-tickets.html', label: 'Тикеты', icon: 'tickets' }];
 		return [projects];
 	};
 
+	const ACTIVE_ASSIGNED = ['Назначен', 'В работе', 'Приостановлен', 'На доработке', 'На проверке'];
 	const workBlock = (role, projectId) => {
+		const me = Store.currentUser().id;
+		const tickets = Store.tickets(projectId);
+		const mine = tickets.filter(t => t.assigneeId === me && ACTIVE_ASSIGNED.includes(t.status)).length;
+		const common = tickets.filter(t => t.status === 'В общем списке').length;
 		if (role === 'manager') {
-			const count = Store.tickets(projectId).filter(t => t.status === 'На рассмотрении').length;
-			return `<div class="side-section">Моя работа</div><a class="side-link" href="tickets.html">Входящие <b>${count}</b></a>`;
+			const count = tickets.filter(t => t.status === 'На рассмотрении').length;
+			return `<div class="side-section">Моя работа</div><a class="side-link" href="tickets.html">Входящие <b>${count}</b></a><a class="side-link" href="dev-tickets.html">Мои тикеты <b>${mine}</b></a>`;
 		}
 		if (role === 'tester') {
-			const me = Store.currentUser().id;
-			const count = Store.tickets(projectId).filter(t => t.authorId === me && t.status === 'На проверке').length;
+			const count = tickets.filter(t => t.status === 'На проверке' && (!t.reviewerId || t.reviewerId === me)).length;
 			return `<div class="side-section">Моя работа</div><a class="side-link" href="my-tickets.html?tab=review">На проверке <b>${count}</b></a>`;
+		}
+		if (role === 'developer') {
+			return `<div class="side-section">Моя работа</div><a class="side-link" href="dev-tickets.html">Мои тикеты <b>${mine}</b></a><a class="side-link" href="dev-tickets.html?list=common">Общий список <b>${common}</b></a>`;
 		}
 		return '';
 	};

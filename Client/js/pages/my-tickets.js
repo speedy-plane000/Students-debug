@@ -10,7 +10,7 @@ if (ctx) {
 	$('#f-status').innerHTML = `<option value="">Все статусы</option>${STATUSES.map(s => `<option>${s}</option>`).join('')}`;
 
 	const mine = () => Store.tickets(project.id).filter(t => t.authorId === me);
-	const sets = { mine: () => mine(), review: () => mine().filter(t => t.status === 'На проверке') };
+	const sets = { mine: () => mine(), review: () => Store.tickets(project.id).filter(t => t.status === 'На проверке') };
 
 	const renderTabs = () => {
 		$('#ticket-tabs').innerHTML = `<a href="#" data-tab="mine"${tab === 'mine' ? ' class="active"' : ''}>Мои тикеты · ${sets.mine().length}</a><a href="#" data-tab="review"${tab === 'review' ? ' class="active"' : ''}>На проверке · ${sets.review().length}</a>`;
@@ -23,8 +23,8 @@ if (ctx) {
 		const priority = $('#f-priority').value;
 		const rows = base.filter(t => (!query || t.number.toLowerCase().includes(query) || t.title.toLowerCase().includes(query)) && (!status || t.status === status) && (!priority || t.priority === priority));
 		$('#rows').innerHTML = rows.length
-			? rows.map(t => `<div class="t-row row-static"><div><span class="id">${esc(t.number)}</span><span class="name">${esc(t.title)}</span></div><div>${UI.statusChip(t.status)}</div><div class="${UI.priorityClass(t.priority)}">${esc(t.priority)}</div><div>${t.assigneeId ? esc(Store.user(t.assigneeId).name) : 'Не назначен'}</div><div class="muted">${UI.fmtDue(t.dueAt)}</div></div>`).join('')
-			: `<div class="empty" style="border:0">${base.length ? '<b>Ничего не найдено</b>Измените условия поиска или фильтры.' : '<b>Тикетов пока нет</b>Нажмите «Создать тикет», чтобы сообщить об ошибке.'}</div>`;
+			? rows.map(t => `<a class="t-row" href="tester-ticket.html?id=${t.id}"><div><span class="id">${esc(t.number)}${t.reviewerId ? ` · проверяет ${esc(Store.user(t.reviewerId).name)}` : ''}</span><span class="name">${esc(t.title)}</span></div><div>${UI.statusChip(t.status)}</div><div class="${UI.priorityClass(t.priority)}">${esc(t.priority)}</div><div>${t.assigneeId ? esc(Store.user(t.assigneeId).name) : 'Не назначен'}</div><div class="muted">${UI.fmtDue(t.dueAt)}</div></a>`).join('')
+			: `<div class="empty" style="border:0">${base.length ? '<b>Ничего не найдено</b>Измените условия поиска или фильтры.' : tab === 'review' ? '<b>Тикетов на проверке нет</b>Здесь появятся исправления, которые разработчики отправят на проверку.' : '<b>Тикетов пока нет</b>Нажмите «Создать тикет», чтобы сообщить об ошибке.'}</div>`;
 		$('#shown').textContent = `Показано ${rows.length} из ${base.length} ${UI.plural(base.length, ['тикета', 'тикетов', 'тикетов'])}`;
 	};
 

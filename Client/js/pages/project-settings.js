@@ -23,9 +23,8 @@ if (ctx) {
 	const checkRepo = () => {
 		const repo = form.repo.value.trim();
 		if (!repo) {
-			UI.setFieldError(repoField, '');
+			UI.setFieldError(repoField, 'Укажите ссылку на репозиторий');
 			showRepo('idle');
-			UI.toast('Ссылка на репозиторий не указана');
 			return;
 		}
 		const ok = Store.checkRepository(repo).ok;
@@ -52,8 +51,11 @@ if (ctx) {
 			showRepo(result.errors.repo ? 'error' : 'idle');
 			return;
 		}
-		UI.flash('Настройки проекта сохранены');
-		location.href = 'projects.html';
+		UI.clearFieldErrors(form);
+		showRepo('idle');
+		fill();
+		document.querySelector('.crumbs').innerHTML = `<a href="projects.html">Проекты</a> / ${UI.esc(project.name)} / Настройки`;
+		UI.toast('Настройки проекта сохранены');
 	});
 
 	const openCount = Store.tickets(project.id).filter(t => t.status !== 'Завершён').length;

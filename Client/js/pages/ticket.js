@@ -4,74 +4,62 @@ if (ctx && (!found || found.projectId !== ctx.project.id)) location.replace('tic
 else if (ctx) {
 	const { $, esc, icon } = UI;
 	const id = found.id;
+	const me = ctx.user.id;
+	let notice = null;
+
+	const requestHtml = t => {
+		const request = Workflow.openRequest(t);
+		if (!request) return '';
+		const assignee = t.assigneeId ? Store.user(t.assigneeId).name : 'Исполнитель';
+		const past = request.requestedDueAt < Store.toLocalIso(new Date());
+		const note = past ? '<div class="note">Дата, которую просил исполнитель, уже прошла: согласиться нельзя, выберите другой вариант.</div>' : '';
+		return `<div class="lbl">Запрос на перенос срока</div>
+			<p>${esc(assignee)} просит перенести срок с ${UI.fmtFull(t.dueAt).replace(' в ', ' ')} на ${UI.fmtFull(request.requestedDueAt).replace(' в ', ' ')}. Обоснование: ${esc(request.reason)}</p>${note}
+			<div class="btns"><button class="btn btn-primary btn-sm" id="req-agree" type="button"${past ? ' disabled' : ''}>Согласиться</button><button class="btn btn-sm" id="req-refuse" type="button">Отказать</button><button class="btn btn-sm" type="button" data-open="modal-own-date">Предложить свою дату</button></div>`;
+	};
 
 	const render = () => {
+		Store.reload();
 		const t = Store.ticket(id);
-		const author = Store.user(t.authorId);
-		const assignee = t.assigneeId ? Store.user(t.assigneeId).name : 'Не назначен';
+		if (!t) {
+			location.replace('tickets.html');
+			return;
+		}
 		const review = t.status === 'На рассмотрении';
+		const editable = !['На проверке', 'Завершён'].includes(t.status);
+		const takeable = review || t.status === 'В общем списке';
+		const own = t.assigneeId === me && Workflow.WORK_STATUSES.includes(t.status);
 
 		document.title = `${t.number} ${t.title} — Контур`;
 		document.querySelector('.crumbs').innerHTML = `${esc(ctx.project.name)} / <a href="tickets.html">Входящие</a> / ${esc(t.number)}`;
 		$('#t-title').textContent = t.title;
 		$('#t-sub').textContent = `${t.number} · ${review ? 'Входящие / ' : ''}${t.status}`;
 
-		const editable = !['На проверке', 'Завершён'].includes(t.status);
 		$('#t-actions').innerHTML = [
 			'<a class="btn" href="tickets.html">Отмена</a>',
 			editable ? `<a class="btn" href="ticket-edit.html?id=${t.id}">${icon('pencil')}Изменить</a>` : '',
 			review ? `<button class="btn" type="button" data-open="modal-delete-ticket">${icon('trash')}Удалить</button>` : '',
-			review ? `<button class="btn btn-primary" id="take-work" type="button">${icon('play')}Взять ${esc(t.number)} в работу</button>` : '',
+			takeable ? `<button class="btn btn-primary" id="take-work" type="button">${icon('play')}Взять ${esc(t.number)} в работу</button>` : '',
+			own ? `<a class="btn btn-primary" href="dev-ticket.html?id=${t.id}">Открыть как исполнителю</a>` : '',
 			review ? '<button class="btn btn-primary" type="button" data-open="modal-assign">Назначить разработчику</button>' : ''
 		].join('');
 
+		const banners = notice ? `<div class="banners">${TicketView.banner(notice.type, notice.title, notice.text)}</div>` : '';
+		const holder = $('#manager-banners');
+		if (holder) holder.innerHTML = banners;
+
 		const request = $('#request');
-		request.classList.toggle('hidden', !t.moveRequest);
-		if (t.moveRequest) {
-			request.innerHTML = `<div class="lbl">Запрос на перенос срока</div>
-				<p>${esc(assignee)} просит перенести срок с ${UI.fmtFull(t.dueAt).replace(' в ', ' ')} на ${UI.fmtFull(t.moveRequest.requestedDueAt).replace(' в ', ' ')}. Обоснование: ${esc(t.moveRequest.reason)}</p>
-				<div class="btns"><button class="btn btn-primary btn-sm" id="req-agree" type="button">Согласиться</button><button class="btn btn-sm" id="req-refuse" type="button">Отказать</button><button class="btn btn-sm" type="button" data-open="modal-own-date">Предложить свою дату</button></div>`;
-		}
+		const html = requestHtml(t);
+		request.classList.toggle('hidden', !html);
+		request.innerHTML = html;
 
-		const attachments = t.attachments.length
-			? t.attachments.map(f => `<div class="file"><span class="ico">${icon(String(f.type).startsWith('image/') ? 'img' : 'file')}</span><div><b>${esc(f.name)}</b><small>${UI.fmtSize(f.size)} · Файл загружен</small></div><button class="act" type="button" aria-label="Скачать">${icon('download')}</button></div>`).join('')
-			: '<p class="comment-empty" style="margin:0">Вложений нет</p>';
-		$('#t-main').innerHTML = `<div class="badges">${UI.statusChip(t.status)}<span class="chip chip-danger">${esc(t.priority)} приоритет</span></div>
-			<h3 class="sec">Описание</h3>
-			<p class="desc">${esc(t.description)}</p>
-			<div class="two-col">
-				<div><b class="t">Шаги воспроизведения</b>${esc(t.steps).replace(/\n/g, '<br>')}</div>
-				<div><div class="kv">Ожидаемый результат</div><div class="kv-v">${esc(t.expected) || '—'}</div><div class="kv">Фактический результат</div><div class="kv-v" style="margin:0">${esc(t.actual) || '—'}</div></div>
-			</div>
-			<div class="attach-title">Вложения</div>${attachments}`;
-
-		$('#t-props').innerHTML = `<h2>Свойства</h2>
-			<div class="kv">Проект</div><div class="kv-v">${esc(ctx.project.name)}</div>
-			<div class="kv">Автор</div><div class="kv-v">${esc(author.name)} · Тестировщик</div>
-			<div class="kv">Исполнитель</div><div class="kv-v">${esc(assignee)}</div>
-			<div class="kv">Руководитель</div><div class="kv-v">${esc(Store.user(ctx.project.ownerId).name)}</div>
-			<div class="sep"></div>
-			<div class="kv">Создан</div><div class="kv-v">${UI.fmtFull(t.createdAt)}</div>
-			<div class="kv">Плановое начало</div><div class="kv-v">${UI.fmtFull(t.startAt)}</div>
-			<div class="kv">Срок выполнения</div><div class="kv-v" style="margin:0">${UI.fmtFull(t.dueAt)}</div>`;
-
-		const history = Store.ticketHistory(id);
-		$('#t-history').innerHTML = history.map(h => `<div class="hist" style="margin-bottom:10px">${UI.fmtShort(h.at)} · ${esc(h.text)}</div>`).join('');
-
-		const comments = Store.ticketComments(id);
-		$('#comments-title').textContent = `Комментарии · ${comments.length}`;
-		$('#comments').innerHTML = comments.length
-			? comments.map(c => {
-				const a = Store.user(c.authorId);
-				return `<div class="comment"><span class="avatar">${UI.initials(a.name)}</span><div><b>${esc(a.name)}</b><time>${UI.fmtShort(c.createdAt)}</time><p>${esc(c.text)}</p></div></div>`;
-			}).join('')
-			: '<p class="comment-empty">Комментариев пока нет</p>';
+		TicketView.fill(t, ctx.project);
+		$('#assign-lead').textContent = `${t.number} · ${t.title}`;
+		$('#del-number').textContent = t.number;
 	};
 
 	const fillAssign = () => {
-		const t = Store.ticket(id);
 		const developers = Store.developers(ctx.project.id);
-		$('#assign-lead').textContent = `${t.number} · ${t.title}`;
 		$('#assign-list').innerHTML = developers.length
 			? developers.map((d, i) => `<button class="pick${i === 0 ? ' selected' : ''}" type="button" data-user="${d.user.id}" data-name="${esc(d.user.name.split(' ')[0])}"><span class="avatar">${UI.initials(d.user.name)}</span><span><b>${esc(d.user.name)}</b><small>${d.openCount} ${UI.plural(d.openCount, ['тикет', 'тикета', 'тикетов'])} в работе</small></span><span class="radio">${icon('check')}</span></button>`).join('')
 			: '<p class="comment-empty">В проекте нет разработчиков. Назначьте роль участникам или отправьте тикет в общий список.</p>';
@@ -79,44 +67,72 @@ else if (ctx) {
 		$('#assign-confirm').disabled = !developers.length;
 	};
 
+	const fail = result => {
+		UI.closeModals();
+		notice = { type: 'error', title: result.error, text: '' };
+		render();
+		window.scrollTo({ top: 0, behavior: 'smooth' });
+	};
+
 	document.addEventListener('click', e => {
 		const pick = e.target.closest('#assign-list .pick');
 		if (pick) {
-			document.querySelectorAll('#assign-list .pick').forEach(p => p.classList.remove('selected'));
+			UI.$$('#assign-list .pick').forEach(p => p.classList.remove('selected'));
 			pick.classList.add('selected');
 			$('#assign-name').textContent = pick.dataset.name;
-			return;
-		}
-		if (e.target.closest('#req-agree')) {
-			Store.resolveMoveRequest(id, 'agree');
-			render();
-			UI.toast('Перенос срока согласован');
+		} else if (e.target.closest('#req-agree')) {
+			const result = Workflow.decideMove(id, 'agree');
+			if (!result.ok) fail(result);
+			else {
+				notice = { type: 'success', title: 'Перенос срока согласован', text: 'Новый срок сохранён, исполнитель получил уведомление.' };
+				render();
+			}
 		} else if (e.target.closest('#req-refuse')) {
-			Store.resolveMoveRequest(id, 'refuse');
-			render();
-			UI.toast('Запрос на перенос срока отклонён');
+			const result = Workflow.decideMove(id, 'refuse');
+			if (!result.ok) fail(result);
+			else {
+				notice = { type: 'info', title: 'Запрос на перенос срока отклонён', text: 'Срок остался прежним, исполнитель получил уведомление.' };
+				render();
+			}
 		} else if (e.target.closest('#take-work')) {
-			const result = Dispatch.takeInWork(id);
-			render();
-			UI.toast(result.ok ? 'Тикет взят в работу' : result.error);
+			const t = Store.ticket(id);
+			const result = t.status === 'На рассмотрении' ? Workflow.managerTake(id) : Workflow.takeInWork(id);
+			if (!result.ok) fail(result);
+			else {
+				UI.flash('Вы взяли тикет в работу');
+				location.href = `dev-ticket.html?id=${id}`;
+			}
 		}
 	});
 
 	$('#assign-confirm').addEventListener('click', () => {
 		const selected = $('#assign-list .pick.selected');
 		if (!selected) return;
-		const result = Dispatch.assign(id, selected.dataset.user);
-		UI.flash(result.ok ? 'Тикет назначен разработчику' : result.error);
+		const result = Workflow.assign(id, selected.dataset.user);
+		if (!result.ok) {
+			fail(result);
+			return;
+		}
+		UI.flash('Тикет назначен разработчику');
 		location.href = 'tickets.html';
 	});
 	$('#assign-common').addEventListener('click', () => {
-		const result = Dispatch.sendToCommonList(id);
-		UI.flash(result.ok ? 'Тикет отправлен в общий список' : result.error);
+		const result = Workflow.sendToCommonList(id);
+		if (!result.ok) {
+			fail(result);
+			return;
+		}
+		UI.flash('Тикет отправлен в общий список, разработчики получили уведомление');
 		location.href = 'tickets.html';
 	});
 	$('#delete-confirm').addEventListener('click', () => {
+		Store.reload();
 		const result = Store.deleteTicket(id);
-		UI.flash(result.ok ? 'Тикет удалён' : 'Удалить можно только тикет «На рассмотрении»');
+		if (!result.ok) {
+			fail({ error: 'Удалить можно только тикет «На рассмотрении»' });
+			return;
+		}
+		UI.flash('Тикет удалён, автор получил уведомление');
 		location.href = 'tickets.html';
 	});
 
@@ -132,27 +148,29 @@ else if (ctx) {
 	const ownTime = $('#own-time');
 	document.addEventListener('click', e => {
 		if (!e.target.closest('[data-open="modal-own-date"]')) return;
-		const t = Store.ticket(id);
-		$('#own-lead').textContent = `Исполнитель просил ${UI.fmtFull(t.moveRequest.requestedDueAt).replace(' в ', ' ')}. Укажите свой срок — он сразу станет сроком тикета.`;
-		ownDate.value = t.moveRequest.requestedDueAt.slice(0, 10);
-		ownTime.value = t.moveRequest.requestedDueAt.slice(11, 16);
+		const request = Workflow.openRequest(Store.ticket(id));
+		if (!request) return;
+		$('#own-lead').textContent = `Исполнитель просил ${UI.fmtFull(request.requestedDueAt).replace(' в ', ' ')}. Укажите свой срок — он сразу станет сроком тикета.`;
+		const base = request.requestedDueAt < Store.toLocalIso(new Date()) ? Store.toLocalIso(new Date()) : request.requestedDueAt;
+		ownDate.value = base.slice(0, 10);
+		ownTime.value = base.slice(11, 16);
 		UI.setFieldError($('#own-date-field'), '');
 		UI.setFieldError($('#own-time-field'), '');
 	});
 	$('#own-submit').addEventListener('click', () => {
-		const t = Store.ticket(id);
-		const errors = Store.validateTicket({
-			title: 'x', description: 'x', steps: 'x', projectId: t.projectId, priority: t.priority,
-			startDate: t.startAt.slice(0, 10), startTime: t.startAt.slice(11, 16), dueDate: ownDate.value, dueTime: ownTime.value
-		});
-		UI.setFieldError($('#own-date-field'), errors.dueDate || '');
-		UI.setFieldError($('#own-time-field'), errors.dueTime || '');
-		if (errors.dueDate || errors.dueTime) return;
-		Store.resolveMoveRequest(id, 'custom', `${ownDate.value}T${ownTime.value}`);
+		const result = Workflow.decideMove(id, 'custom', { date: ownDate.value, time: ownTime.value });
+		if (!result.ok) {
+			if (result.errors) {
+				UI.setFieldError($('#own-date-field'), result.errors.date || '');
+				UI.setFieldError($('#own-time-field'), result.errors.time || '');
+			} else fail(result);
+			return;
+		}
 		UI.closeModals();
+		notice = { type: 'success', title: 'Предложена своя дата', text: 'Она сразу стала сроком тикета, исполнитель получил уведомление.' };
 		render();
-		UI.toast('Предложена своя дата срока');
 	});
+	[ownDate, ownTime].forEach(i => i.addEventListener('input', () => UI.setFieldError(i.closest('.field'), '')));
 
 	render();
 	fillAssign();

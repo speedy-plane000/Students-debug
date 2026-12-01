@@ -1,5 +1,5 @@
 const Store = (() => {
-	const DB_KEY = 'kontur.db.v2';
+	const DB_KEY = 'kontur.db.v3';
 	const SESSION_KEY = 'kontur.session.v2';
 	const ROLES = { manager: 'Руководитель', developer: 'Разработчик', tester: 'Тестировщик' };
 	const PRIORITIES = ['Низкий', 'Средний', 'Высокий'];
@@ -33,10 +33,10 @@ const Store = (() => {
 			{ id: 'u7', name: 'Павел Крылов', email: 'pavel.krylov@example.ru' }
 		];
 		const projects = [
-			{ id: 'p1', code: 'PLT', name: 'Платформа', description: 'Личный кабинет и сервисы для клиентов', repo: 'https://github.com/team/platform', ownerId: 'u1', nextNumber: 144, updatedAt: minutesFromNow(-30) },
-			{ id: 'p2', code: 'MOB', name: 'Мобильное приложение', description: 'Приложение для клиентов на iOS и Android', repo: 'https://github.com/team/mobile', ownerId: 'u4', nextNumber: 42, updatedAt: dayAt(-1, 16, 40) },
-			{ id: 'p3', code: 'INT', name: 'Внутренний портал', description: 'Сервисы и инструменты для сотрудников', repo: 'https://github.com/team/internal', ownerId: 'u1', nextNumber: 1, updatedAt: dayAt(-3, 11, 15) },
-			{ id: 'p4', code: 'ADM', name: 'Админ-панель', description: 'Инструменты поддержки и модерации', repo: 'https://github.com/team/admin', ownerId: 'u4', nextNumber: 1, updatedAt: dayAt(-5, 9, 0) }
+			{ id: 'p1', code: 'PLT', name: 'Платформа', description: 'Личный кабинет и сервисы для клиентов', repo: 'https://github.com/team/platform', ownerId: 'u1', nextNumber: 144, releases: [], updatedAt: minutesFromNow(-30) },
+			{ id: 'p2', code: 'MOB', name: 'Мобильное приложение', description: 'Приложение для клиентов на iOS и Android', repo: 'https://github.com/team/mobile', ownerId: 'u4', nextNumber: 42, releases: [{ version: '1.3.0', date: dayAt(-4, 14, 0).slice(0, 10) }], updatedAt: dayAt(-1, 16, 40) },
+			{ id: 'p3', code: 'INT', name: 'Внутренний портал', description: 'Сервисы и инструменты для сотрудников', repo: 'https://github.com/team/internal', ownerId: 'u1', nextNumber: 1, releases: [], updatedAt: dayAt(-3, 11, 15) },
+			{ id: 'p4', code: 'ADM', name: 'Админ-панель', description: 'Инструменты поддержки и модерации', repo: 'https://github.com/team/admin', ownerId: 'u4', nextNumber: 1, releases: [], updatedAt: dayAt(-5, 9, 0) }
 		];
 		const member = (projectId, userId, role, status = 'active') => ({ projectId, userId, role, status });
 		const members = [
@@ -57,28 +57,57 @@ const Store = (() => {
 			expected: extra.expected || 'Данные профиля сохранены',
 			actual: extra.actual || 'Ошибка 500, данные не изменены',
 			attachments: extra.attachments || [],
-			moveRequest: extra.moveRequest || null,
+			moveRequests: extra.moveRequests || [],
+			fixes: extra.fixes || [],
+			reviewerId: extra.reviewerId || null,
+			returnReason: extra.returnReason || null,
+			releaseVersion: extra.releaseVersion || null,
 			startAt, dueAt, createdAt: extra.createdAt || startAt
+		});
+		const fix = (authorId, createdAt, extra = {}) => ({
+			id: uid('f'), authorId, createdAt,
+			result: extra.result || 'Исправлена валидация телефона в API. Профиль сохраняется без ошибки. Проверено в Chrome 130 и Firefox 132 на тестовом окружении.',
+			links: extra.links || ['https://github.com/team/platform/commit/a7c91e2'],
+			version: extra.version || '2.4.1',
+			decision: extra.decision || null,
+			reviewComment: extra.reviewComment || ''
 		});
 		const png = [{ name: 'profile-error.png', size: 248 * 1024, type: 'image/png' }];
 		const tickets = [
 			ticket('t142', 'p1', 'PLT-142', 'Ошибка сохранения профиля', 'На рассмотрении', 'Высокий', 'u2', null, dayAt(0, 12, 0), dayAt(1, 18, 0), { attachments: png, createdAt: minutesFromNow(-2) }),
 			ticket('t143', 'p1', 'PLT-143', 'Не обновляется аватар после загрузки', 'На рассмотрении', 'Средний', 'u2', null, dayAt(0, 12, 0), dayAt(2, 18, 0), { createdAt: minutesFromNow(-40) }),
-			ticket('t140', 'p1', 'PLT-140', 'Ошибка сортировки по дате создания', 'На рассмотрении', 'Средний', 'u2', null, dayAt(0, 12, 0), dayAt(3, 12, 0), { createdAt: minutesFromNow(-90) }),
-			ticket('t139', 'p1', 'PLT-139', 'Не отображается подсказка в настройках', 'На рассмотрении', 'Низкий', 'u2', null, dayAt(0, 12, 0), dayAt(3, 18, 0), { createdAt: minutesFromNow(-180) }),
-			ticket('t137', 'p1', 'PLT-137', 'Не сохраняется аватар', 'На доработке', 'Высокий', 'u2', 'u3', dayAt(-2, 12, 0), dayAt(1, 18, 0), {
-				createdAt: dayAt(-2, 12, 0),
-				moveRequest: { requestedDueAt: dayAt(3, 18, 0), reason: 'нужна правка в смежном сервисе.' }
+			ticket('t140', 'p1', 'PLT-140', 'Ошибка сортировки по дате создания', 'На рассмотрении', 'Средний', 'u5', null, dayAt(0, 12, 0), dayAt(3, 12, 0), { createdAt: minutesFromNow(-90) }),
+			ticket('t139', 'p1', 'PLT-139', 'Не отображается подсказка в настройках', 'На рассмотрении', 'Низкий', 'u5', null, dayAt(0, 12, 0), dayAt(3, 18, 0), { createdAt: minutesFromNow(-180) }),
+			ticket('t141', 'p1', 'PLT-141', 'Сброс фильтра при обновлении списка', 'Назначен', 'Средний', 'u2', 'u3', dayAt(-1, 12, 0), dayAt(2, 12, 0), { createdAt: dayAt(-1, 12, 0) }),
+			ticket('t138', 'p1', 'PLT-138', 'Не приходит письмо с приглашением', 'На проверке', 'Высокий', 'u2', 'u3', dayAt(-3, 12, 0), dayAt(0, 17, 0), { createdAt: dayAt(-3, 12, 0), fixes: [fix('u3', minutesFromNow(-60))] }),
+			ticket('t137', 'p1', 'PLT-137', 'Не сохраняется аватар', 'На доработке', 'Высокий', 'u2', 'u3', dayAt(-4, 12, 0), dayAt(1, 18, 0), {
+				createdAt: dayAt(-4, 12, 0),
+				fixes: [fix('u3', dayAt(-1, 14, 30), { decision: 'returned', reviewComment: 'Аватар обновляется только после перезагрузки страницы', version: '2.4.0', links: ['https://github.com/team/platform/commit/b19d0c4'], result: 'Исправлено сохранение аватара.' })],
+				returnReason: { text: 'Аватар обновляется только после перезагрузки страницы', authorId: 'u2', at: dayAt(-1, 15, 0) }
 			}),
+			ticket('t133', 'p1', 'PLT-133', 'Повторная загрузка вложения', 'Приостановлен', 'Средний', 'u5', 'u3', dayAt(-5, 12, 0), dayAt(2, 18, 0), { createdAt: dayAt(-5, 12, 0) }),
+			ticket('t130', 'p1', 'PLT-130', 'Некорректный размер аватара', 'В работе', 'Высокий', 'u5', 'u3', dayAt(-2, 12, 0), dayAt(1, 18, 0), {
+				createdAt: dayAt(-2, 12, 0),
+				moveRequests: [{ id: uid('r'), requestedDueAt: dayAt(4, 18, 0), reason: 'Нужна правка в смежном сервисе.', status: 'open', createdAt: minutesFromNow(-30), decidedAt: null }]
+			}),
+			ticket('t136', 'p1', 'PLT-136', 'Смещение кнопки в форме проекта', 'В общем списке', 'Низкий', 'u5', null, dayAt(-2, 10, 0), dayAt(3, 18, 0)),
+			ticket('t135', 'p1', 'PLT-135', 'Не отображается список файлов', 'В общем списке', 'Средний', 'u5', null, dayAt(-2, 10, 0), dayAt(3, 18, 0)),
+			ticket('t131', 'p1', 'PLT-131', 'Лишний отступ в форме приглашения', 'В общем списке', 'Низкий', 'u2', null, dayAt(-2, 10, 0), dayAt(4, 12, 0)),
+			ticket('t128', 'p1', 'PLT-128', 'Сброс выбранного проекта при входе', 'В общем списке', 'Средний', 'u2', null, dayAt(-2, 10, 0), dayAt(4, 18, 0)),
 			ticket('t41', 'p2', 'MOB-41', 'Сброс фильтра при обновлении списка', 'В работе', 'Средний', 'u1', 'u4', dayAt(-3, 10, 0), dayAt(2, 12, 0)),
-			ticket('t38', 'p2', 'MOB-38', 'Не приходит письмо с приглашением', 'На проверке', 'Высокий', 'u1', 'u3', dayAt(-4, 10, 0), dayAt(-1, 17, 0)),
+			ticket('t38', 'p2', 'MOB-38', 'Не приходит письмо с приглашением', 'На проверке', 'Высокий', 'u1', 'u3', dayAt(-4, 10, 0), dayAt(-1, 17, 0), { fixes: [fix('u3', minutesFromNow(-120), { links: ['https://github.com/team/mobile/pull/58'], version: '1.4.0' })] }),
 			ticket('t36', 'p2', 'MOB-36', 'Смещение кнопки в форме проекта', 'В общем списке', 'Низкий', 'u1', null, dayAt(-2, 10, 0), dayAt(3, 18, 0)),
 			ticket('t33', 'p2', 'MOB-33', 'Повторная загрузка вложения', 'Приостановлен', 'Средний', 'u1', 'u3', dayAt(-5, 10, 0), dayAt(2, 18, 0)),
-			ticket('t29', 'p2', 'MOB-29', 'Некорректная дата в карточке', 'Завершён', 'Низкий', 'u1', 'u4', dayAt(-8, 10, 0), dayAt(-4, 14, 0)),
-			ticket('t37', 'p2', 'MOB-37', 'Не сохраняется аватар', 'На доработке', 'Высокий', 'u1', 'u3', dayAt(-3, 10, 0), dayAt(1, 18, 0))
+			ticket('t29', 'p2', 'MOB-29', 'Некорректная дата в карточке', 'Завершён', 'Низкий', 'u1', 'u4', dayAt(-8, 10, 0), dayAt(-4, 14, 0), { releaseVersion: '1.3.0', fixes: [fix('u4', dayAt(-5, 12, 0), { decision: 'accepted', version: '1.3.0', links: ['https://github.com/team/mobile/commit/c3d77a1'], reviewComment: 'Проверено, дата отображается верно' })] }),
+			ticket('t37', 'p2', 'MOB-37', 'Не сохраняется аватар', 'На доработке', 'Высокий', 'u1', 'u3', dayAt(-3, 10, 0), dayAt(1, 18, 0), {
+				fixes: [fix('u3', dayAt(-1, 12, 0), { decision: 'returned', reviewComment: 'После обновления страницы аватар пропадает', version: '1.3.9', links: ['https://github.com/team/mobile/commit/e41aa90'] })],
+				returnReason: { text: 'После обновления страницы аватар пропадает', authorId: 'u1', at: dayAt(-1, 13, 0) }
+			})
 		];
 		const comments = [
-			{ id: 'c1', ticketId: 't142', authorId: 'u2', text: 'Повторяется в Chrome 130 и Firefox 132. Скриншот во вложении.', createdAt: minutesFromNow(-2) }
+			{ id: 'c1', ticketId: 't142', authorId: 'u2', text: 'Повторяется в Chrome 130 и Firefox 132. Скриншот во вложении.', createdAt: minutesFromNow(-2) },
+			{ id: 'c2', ticketId: 't138', authorId: 'u2', text: 'Письмо не приходит на адреса с поддоменом.', createdAt: dayAt(-3, 12, 5) },
+			{ id: 'c3', ticketId: 't138', authorId: 'u3', text: 'Исправлена валидация. Исправление: a7c91e2, тестовое окружение обновлено.', createdAt: minutesFromNow(-60) }
 		];
 		const history = tickets.map(t => ({ id: uid('h'), ticketId: t.id, text: 'Создан и отправлен руководителю', at: t.createdAt }));
 		const notifications = [
@@ -97,6 +126,10 @@ const Store = (() => {
 		cache = raw ? JSON.parse(raw) : seed();
 		if (!raw) persist();
 		return cache;
+	};
+	const reload = () => {
+		cache = null;
+		return db();
 	};
 	const reset = () => {
 		localStorage.removeItem(DB_KEY);
@@ -176,7 +209,8 @@ const Store = (() => {
 		if (!code) errors.code = 'Введите код проекта';
 		else if (!/^[A-Z0-9]{2,6}$/.test(code)) errors.code = 'Код: от 2 до 6 латинских букв или цифр';
 		else if (db().projects.some(p => p.code === code && p.id !== ignoreId)) errors.code = 'Такой код проекта уже занят';
-		if (repo && !checkRepository(repo).ok) errors.repo = 'Репозиторий не найден или недоступен. Проверьте адрес и права доступа.';
+		if (!repo) errors.repo = 'Укажите ссылку на репозиторий';
+		else if (!checkRepository(repo).ok) errors.repo = 'Репозиторий не найден или недоступен. Проверьте адрес и права доступа.';
 		return errors;
 	};
 	const createProject = data => {
@@ -191,6 +225,7 @@ const Store = (() => {
 			repo: String(data.repo || '').trim(),
 			ownerId: owner.id,
 			nextNumber: 1,
+			releases: [],
 			updatedAt: toLocalIso(new Date())
 		};
 		db().projects.push(created);
@@ -266,12 +301,30 @@ const Store = (() => {
 		persist();
 		return { ok: true, invitation, account };
 	};
-	const releaseTickets = (projectId, userId) => {
+	const rejectOpenRequests = ticket => {
+		ticket.moveRequests.forEach(r => {
+			if (r.status === 'open') {
+				r.status = 'rejected';
+				r.decidedAt = toLocalIso(new Date());
+			}
+		});
+	};
+	const leaveDuties = (projectId, userId, nextRole) => {
+		const keepsWork = nextRole === 'developer' || nextRole === 'manager';
+		const keepsReview = nextRole === 'tester';
 		db().tickets.forEach(t => {
-			if (t.projectId === projectId && t.assigneeId === userId && OPEN_RELEASE_STATUSES.includes(t.status)) {
+			if (t.projectId !== projectId) return;
+			if (!keepsWork && t.assigneeId === userId && OPEN_RELEASE_STATUSES.includes(t.status)) {
 				t.assigneeId = null;
 				t.status = 'В общем списке';
+				rejectOpenRequests(t);
 				db().history.push({ id: uid('h'), ticketId: t.id, text: 'Исполнитель снят, тикет возвращён в общий список', at: toLocalIso(new Date()) });
+			} else if (!keepsWork && t.assigneeId === userId && t.status === 'На проверке') {
+				rejectOpenRequests(t);
+			}
+			if (!keepsReview && t.reviewerId === userId) {
+				t.reviewerId = null;
+				db().history.push({ id: uid('h'), ticketId: t.id, text: 'Проверка снята с тестировщика', at: toLocalIso(new Date()) });
 			}
 		});
 	};
@@ -280,7 +333,7 @@ const Store = (() => {
 		const m = membership(projectId, userId);
 		if (!m || !ROLES[role]) return { ok: false, error: 'Недопустимая роль' };
 		if (p.ownerId === userId) return { ok: false, error: 'Роль владельца проекта изменить нельзя' };
-		if (m.role === 'developer' && role !== 'developer') releaseTickets(projectId, userId);
+		leaveDuties(projectId, userId, role);
 		m.role = role;
 		notify(userId, projectId, `Вам назначена роль «${ROLES[role]}» в проекте «${p.name}»`, null);
 		touch(projectId);
@@ -291,7 +344,7 @@ const Store = (() => {
 		const p = project(projectId);
 		if (p.ownerId === userId) return { ok: false, error: 'Владельца проекта удалить нельзя' };
 		const account = user(userId);
-		releaseTickets(projectId, userId);
+		leaveDuties(projectId, userId, null);
 		db().members = db().members.filter(m => !(m.projectId === projectId && m.userId === userId));
 		db().invitations = db().invitations.filter(i => !(i.projectId === projectId && i.email.toLowerCase() === account.email.toLowerCase() && !i.used));
 		touch(projectId);
@@ -380,18 +433,23 @@ const Store = (() => {
 	};
 	const updateTicket = (id, data, attachments) => {
 		const t = ticket(id);
-		const errors = validateTicket(data, { allowPastDue: true });
+		if (['На проверке', 'Завершён'].includes(t.status)) return { ok: false, errors: { projectId: 'Тикет в этом статусе изменить нельзя' } };
+		const dueChanged = `${data.dueDate}T${data.dueTime}` !== t.dueAt;
+		const errors = validateTicket(data, { allowPastDue: !dueChanged });
 		if (!errors.projectId && !managedProjects().some(p => p.id === data.projectId)) errors.projectId = 'Выбрать можно только проект, где вы руководитель';
 		if (Object.keys(errors).length) return { ok: false, errors };
 		const changes = [];
+		const previousAssignee = t.assigneeId;
+		const previousNumber = t.number;
 		if (t.projectId !== data.projectId) {
 			const p = project(data.projectId);
 			t.projectId = p.id;
 			t.number = `${p.code}-${p.nextNumber}`;
 			p.nextNumber += 1;
 			t.assigneeId = null;
+			t.reviewerId = null;
 			t.status = 'На рассмотрении';
-			t.moveRequest = null;
+			rejectOpenRequests(t);
 			changes.push('Проект изменён');
 		}
 		const next = {
@@ -408,6 +466,10 @@ const Store = (() => {
 		t.attachments = attachments.map(a => ({ name: a.name, size: a.size, type: a.type }));
 		if (String(data.comment || '').trim()) addComment(id, data.comment);
 		addHistory(id, changes.length ? [...new Set(changes)].join(', ') : 'Тикет сохранён без изменений');
+		if (previousAssignee && changes.length) {
+			const moved = changes.includes('Проект изменён');
+			notify(previousAssignee, moved ? db().tickets.find(x => x.id === id).projectId : t.projectId, moved ? `Вы сняты с тикета ${previousNumber}: он перенесён в другой проект` : `Тикет ${t.number} изменён руководителем`, moved ? null : `dev-ticket.html?id=${t.id}`);
+		}
 		touch(t.projectId);
 		persist();
 		return { ok: true, ticket: t };
@@ -422,55 +484,19 @@ const Store = (() => {
 		persist();
 		return { ok: true };
 	};
-	const assignTicket = (id, assigneeId) => {
-		const t = ticket(id);
-		if (assigneeId) {
-			t.assigneeId = assigneeId;
-			t.status = 'Назначен';
-			addHistory(id, `Назначен исполнитель: ${user(assigneeId).name}`);
-			notify(assigneeId, t.projectId, `Вам назначен тикет ${t.number}`, null);
-		} else {
-			t.assigneeId = null;
-			t.status = 'В общем списке';
-			addHistory(id, 'Тикет отправлен в общий список');
-		}
-		persist();
-	};
-	const takeTicket = id => {
-		const t = ticket(id);
-		t.assigneeId = currentUser().id;
-		t.status = 'В работе';
-		addHistory(id, `Взят в работу: ${currentUser().name}`);
-		persist();
-	};
-	const resolveMoveRequest = (id, decision, dueAt) => {
-		const t = ticket(id);
-		if (!t.moveRequest) return;
-		if (decision === 'agree') {
-			t.dueAt = t.moveRequest.requestedDueAt;
-			addHistory(id, 'Перенос срока согласован');
-		} else if (decision === 'custom') {
-			t.dueAt = dueAt;
-			addHistory(id, 'Руководитель предложил свою дату срока');
-		} else {
-			addHistory(id, 'Перенос срока отклонён');
-		}
-		t.moveRequest = null;
-		persist();
-	};
 	const developers = projectId => members(projectId).filter(m => m.role === 'developer' && m.status === 'active').map(m => ({
 		user: m.user,
 		openCount: db().tickets.filter(t => t.assigneeId === m.userId && t.status !== 'Завершён').length
 	}));
 
 	return {
-		ROLES, PRIORITIES, MAX_FILE_SIZE, db, persist, reset, toLocalIso, setCurrentUser, userByEmail,
+		ROLES, PRIORITIES, MAX_FILE_SIZE, db, persist, reload, reset, toLocalIso, setCurrentUser, userByEmail, notify, addHistory, rejectOpenRequests, uid, touch, addComment,
 		getProjectId, setProjectId, user, currentUser, project, membership,
 		projectCards, managedProjects, testerProjects, repoLabel, checkRepository,
 		validateProject, createProject, updateProject, deleteProject, joinByCode,
 		members, invite, setRole, removeMember,
 		validateTicket, validateFile, createTicket, tickets, ticket, ticketComments, ticketHistory,
-		addComment, updateTicket, deleteTicket, assignTicket, takeTicket, resolveMoveRequest, developers,
+		updateTicket, deleteTicket, developers,
 		notifications, markAllRead, markRead
 	};
 })();

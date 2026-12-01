@@ -51,7 +51,7 @@ const enter = id => {
 	Store.setProjectId(id);
 	if (member.role === 'manager') location.href = 'tickets.html';
 	else if (member.role === 'tester') location.href = 'my-tickets.html';
-	else UI.toast('Раздел разработчика пока не реализован');
+	else location.href = 'dev-tickets.html';
 };
 
 list.addEventListener('click', e => {

@@ -26,9 +26,8 @@ const showRepo = state => {
 const checkRepo = () => {
 	const repo = form.repo.value.trim();
 	if (!repo) {
-		UI.setFieldError($('[data-field="repo"]'), '');
+		UI.setFieldError($('[data-field="repo"]'), 'Укажите ссылку на репозиторий');
 		showRepo('idle');
-		UI.toast('Ссылка на репозиторий не указана');
 		return;
 	}
 	const ok = Store.checkRepository(repo).ok;
