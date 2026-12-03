@@ -6,9 +6,8 @@ public record CreateUserRequest(
 );
 
 public record LoginUserRequest(
-    string FullName,
-    string Password,
-    string Email
+    string Email,
+    string Password
 );
 
 public record UserResponse(

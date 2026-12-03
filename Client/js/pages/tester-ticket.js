@@ -1,28 +1,42 @@
-const ctx = Shell.init({ roles: ['tester'], active: 'tickets', crumbs: project => [project.name, ['Мои тикеты', 'my-tickets.html'], 'Тикет'] });
-const found = ctx ? Store.ticket(ctx.params.get('id')) : null;
-if (ctx && (!found || found.projectId !== ctx.project.id)) location.replace('my-tickets.html');
-else if (ctx) {
+(async () => {
+	const ctx = await Shell.initAsync({ roles: ['tester'], active: 'tickets', crumbs: project => [project.name, ['Мои тикеты', 'my-tickets.html'], 'Тикет'] });
+	if (!ctx) return;
+
 	const { $, esc, icon } = UI;
-	const id = found.id;
-	const me = ctx.user.id;
+	const id = ctx.params.get('id');
+	if (!id) {
+		location.replace('my-tickets.html');
+		return;
+	}
+
+	const meMemberId = ctx.member ? ctx.member.id : null;
+	let currentTicket = null;
 	let notice = null;
 
+	const loadTicket = async () => {
+		const res = await Api.tickets.getById(id);
+		if (!res.ok || !res.data) return null;
+		const t = Api.normalizeTicketDetails(res.data);
+		if (t.projectId !== ctx.project.id) return null;
+		currentTicket = t;
+		return t;
+	};
+
 	const render = () => {
-		Store.reload();
-		const t = Store.ticket(id);
+		const t = currentTicket;
 		if (!t) {
 			location.replace('my-tickets.html');
 			return;
 		}
 		const onReview = t.status === 'На проверке';
-		const lockedByOther = onReview && t.reviewerId && t.reviewerId !== me;
-		const mine = t.reviewerId === me;
+		const lockedByOther = Boolean(onReview && t.reviewerId && t.reviewerId !== meMemberId);
+		const mine = Boolean(meMemberId && t.reviewerId === meMemberId);
 		const back = onReview ? 'my-tickets.html?tab=review' : 'my-tickets.html';
 		document.title = `${t.number} ${t.title} — Контур`;
 		document.querySelector('.crumbs').innerHTML = `${esc(ctx.project.name)} / <a href="${back}">${onReview ? 'На проверке' : 'Мои тикеты'}</a> / ${esc(t.number)}`;
 		$('#t-title').textContent = t.title;
 		const fix = Workflow.currentFix(t);
-		const tail = onReview && fix ? `Исправил ${Store.user(fix.authorId).name}` : `Автор ${Store.user(t.authorId).name}`;
+		const tail = onReview && fix ? `Исправил ${fix.authorName}` : `Автор ${t.authorName}`;
 		$('#t-sub').textContent = `${t.number} · ${t.status} · ${tail}`;
 
 		const off = lockedByOther ? ' disabled' : '';
@@ -36,9 +50,9 @@ else if (ctx) {
 
 		const banners = [];
 		if (notice) banners.push(TicketView.banner(notice.type, notice.title, notice.text));
-		if (lockedByOther) banners.push(TicketView.banner('info', `Тикет проверяет ${Store.user(t.reviewerId).name}`, 'Принять или вернуть исправление может только тестировщик, взявший тикет на проверку.'));
+		if (lockedByOther) banners.push(TicketView.banner('info', `Тикет проверяет ${t.verifierName}`, 'Принять или вернуть исправление может только тестировщик, взявший тикет на проверку.'));
 		if (mine && onReview) banners.push(TicketView.banner('info', 'Проверка закреплена за вами', 'Другие тестировщики не смогут начать проверку этого тикета.'));
-		if (t.status === 'На доработке' && t.returnReason) banners.push(TicketView.banner('error', 'Тикет возвращён на доработку', `${Store.user(t.returnReason.authorId).name}: «${t.returnReason.text}»`));
+		if (t.status === 'На доработке' && t.returnReason) banners.push(TicketView.banner('error', 'Тикет возвращён на доработку', `${t.returnReason.authorName}: «${t.returnReason.text}»`));
 		$('#banners').innerHTML = banners.join('');
 
 		TicketView.fill(t, ctx.project);
@@ -51,11 +65,17 @@ else if (ctx) {
 		window.scrollTo({ top: 0, behavior: 'smooth' });
 	};
 
-	document.addEventListener('click', e => {
+	if (!await loadTicket()) {
+		location.replace('my-tickets.html');
+		return;
+	}
+
+	document.addEventListener('click', async e => {
 		if (e.target.closest('#take-review')) {
-			const result = Workflow.takeReview(id);
+			const result = await Workflow.takeReview(id);
 			if (!result.ok) report(result);
 			else {
+				await loadTicket();
 				notice = { type: 'success', title: 'Вы взяли тикет на проверку', text: 'Проверьте программу вне системы, затем примите исправление или верните его разработчику.' };
 				render();
 			}
@@ -69,18 +89,20 @@ else if (ctx) {
 		}
 	});
 
-	$('#accept-submit').addEventListener('click', () => {
-		const result = Workflow.accept(id, $('#accept-comment').value);
+	$('#accept-submit').addEventListener('click', async () => {
+		const fix = Workflow.currentFix(currentTicket);
+		const result = await Workflow.accept(id, $('#accept-comment').value, fix ? fix.version : '');
 		if (!result.ok) {
 			report(result);
 			return;
 		}
-		UI.flash(`Исправление принято. Тикет завершён, релиз ${result.version}`);
+		const releaseNote = result.version ? `, релиз ${result.version}` : '';
+		UI.flash(`Исправление принято. Тикет завершён${releaseNote}`);
 		location.href = 'my-tickets.html?tab=review';
 	});
 
-	$('#return-submit').addEventListener('click', () => {
-		const result = Workflow.returnForRework(id, $('#return-comment').value);
+	$('#return-submit').addEventListener('click', async () => {
+		const result = await Workflow.returnForRework(id, $('#return-comment').value);
 		if (!result.ok) {
 			if (result.errors) UI.setFieldError($('#return-field'), result.errors.comment);
 			else report(result);
@@ -91,13 +113,20 @@ else if (ctx) {
 	});
 	$('#return-comment').addEventListener('input', () => UI.setFieldError($('#return-field'), ''));
 
-	$('#comment-form').addEventListener('submit', e => {
+	$('#comment-form').addEventListener('submit', async e => {
 		e.preventDefault();
 		const input = $('#comment-input');
-		if (!Store.addComment(id, input.value).ok) return;
+		const text = input.value.trim();
+		if (!text) return;
+		const res = await Api.tickets.addComment(id, text);
+		if (!res.ok) {
+			UI.toast(res.error || 'Не удалось добавить комментарий');
+			return;
+		}
 		input.value = '';
+		await loadTicket();
 		render();
 	});
 
 	render();
-}
+})();

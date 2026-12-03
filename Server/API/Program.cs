@@ -1,10 +1,15 @@
 using System.Text;
+using System.Text.Json.Serialization;
 using API.Validators;
 using DataAccess;
 using FluentValidation;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.IdentityModel.Tokens;
+
+AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 
 var builder = WebApplication.CreateBuilder(args);
 var configuration = builder.Configuration;
@@ -12,12 +17,32 @@ var configuration = builder.Configuration;
 builder.Services.AddControllers(options =>
 {
     options.Filters.Add<ValidationFilter>();
+})
+.ConfigureApiBehaviorOptions(options =>
+{
+    options.SuppressModelStateInvalidFilter = true;
+})
+.AddJsonOptions(options =>
+{
+    options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
 });
 builder.Services.AddValidatorsFromAssemblyContaining<CreateUserRequestValidator>();
-builder.Services.AddDbContext<DebugDbContext>(options => 
+builder.Services.AddDbContext<DebugDbContext>(options =>
     options.UseNpgsql(configuration.GetConnectionString("DefaultConnection")));
 
 builder.Services.AddScoped<IDebugDbContext>(sp => sp.GetRequiredService<DebugDbContext>());
+
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("LocalClient", policy =>
+    {
+        policy.SetIsOriginAllowed(origin =>
+            Uri.TryCreate(origin, UriKind.Absolute, out var uri) && uri.IsLoopback)
+            .AllowAnyHeader()
+            .AllowAnyMethod()
+            .AllowCredentials();
+    });
+});
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -54,6 +79,29 @@ builder.Services.AddScoped<INotificationService, NotificationService>();
 
 var app = builder.Build();
 
+var clientPath = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "..", "..", "Client"));
+if (Directory.Exists(clientPath))
+{
+    var clientProvider = new PhysicalFileProvider(clientPath);
+    app.UseDefaultFiles(new DefaultFilesOptions
+    {
+        FileProvider = clientProvider
+    });
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = clientProvider
+    });
+}
+
+var uploadsPath = Path.Combine(app.Environment.ContentRootPath, "uploads");
+Directory.CreateDirectory(uploadsPath);
+app.UseStaticFiles(new StaticFileOptions
+{
+    FileProvider = new PhysicalFileProvider(uploadsPath),
+    RequestPath = "/uploads"
+});
+
+app.UseCors("LocalClient");
 app.UseAuthentication();
 app.UseAuthorization();
 

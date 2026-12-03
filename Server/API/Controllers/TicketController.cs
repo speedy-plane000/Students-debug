@@ -8,10 +8,13 @@ using Microsoft.AspNetCore.Mvc;
 public class TicketController : ControllerBase
 {
     private readonly ITicketService ticketService;
+    private readonly IWebHostEnvironment environment;
+    private const long MaxAttachmentSizeBytes = 20L * 1024 * 1024;
 
-    public TicketController(ITicketService _ticketService)
+    public TicketController(ITicketService _ticketService, IWebHostEnvironment _environment)
     {
         ticketService = _ticketService;
+        environment = _environment;
     }
 
     [HttpPost]
@@ -234,30 +237,52 @@ public class TicketController : ControllerBase
             {
                 return BadRequest("File is empty");
             }
-            var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
-            var type = ext switch
+            if (file.Length > MaxAttachmentSizeBytes)
             {
-                ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".svg" => AttachmentType.Image,
-                ".mp4" or ".mov" or ".avi" or ".mkv" or ".webm" => AttachmentType.Video,
-                _ => AttachmentType.Document
-            };
-            var uploadsFolder = Path.Combine(Directory.GetCurrentDirectory(), "uploads");
+                return BadRequest("File size cannot exceed 20 MB");
+            }
+            var safeFileName = Path.GetFileName(file.FileName);
+            var ext = Path.GetExtension(safeFileName).ToLowerInvariant();
+            var contentType = (file.ContentType ?? string.Empty).ToLowerInvariant();
+            var type = contentType.StartsWith("image/") || ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".svg" or ".bmp" or ".ico"
+                ? AttachmentType.Image
+                : contentType.StartsWith("video/") || ext is ".mp4" or ".mov" or ".avi" or ".mkv" or ".webm" or ".m4v"
+                    ? AttachmentType.Video
+                    : AttachmentType.Document;
+            var uploadsFolder = Path.Combine(environment.ContentRootPath, "uploads");
             if (!Directory.Exists(uploadsFolder))
             {
                 Directory.CreateDirectory(uploadsFolder);
             }
-            var uniqueFileName = $"{Guid.NewGuid()}_{file.FileName}";
-            var filePath = Path.Combine(uploadsFolder, uniqueFileName);
-            using (var stream = new FileStream(filePath, FileMode.Create))
+            var uniqueFileName = $"{Guid.NewGuid()}_{safeFileName}";
+            var diskPath = Path.Combine(uploadsFolder, uniqueFileName);
+            var storedFilePath = $"uploads/{uniqueFileName}";
+            try
             {
-                await file.CopyToAsync(stream);
+                await using (var stream = new FileStream(diskPath, FileMode.Create))
+                {
+                    await file.CopyToAsync(stream);
+                }
+
+                var result = await ticketService.AddAttachment(ticketId, storedFilePath, file.Length, type, userId);
+                if (!result.IsSuccess)
+                {
+                    if (System.IO.File.Exists(diskPath))
+                    {
+                        System.IO.File.Delete(diskPath);
+                    }
+                    return HandleError(result);
+                }
+                return Ok(result.Value);
             }
-            var result = await ticketService.AddAttachment(ticketId, file.FileName, file.Length, type, userId);
-            if (!result.IsSuccess)
+            catch
             {
-                return HandleError(result);
+                if (System.IO.File.Exists(diskPath))
+                {
+                    System.IO.File.Delete(diskPath);
+                }
+                throw;
             }
-            return Ok(result.Value);
         }
         else
         {

@@ -4,17 +4,22 @@ using Microsoft.EntityFrameworkCore;
 public class TicketService : ITicketService
 {
     private readonly IDebugDbContext context;
+    private readonly IProjectService projectService;
 
-    public TicketService(IDebugDbContext _context)
+    public TicketService(IDebugDbContext _context, IProjectService _projectService)
     {
         context = _context;
+        projectService = _projectService;
     }
 
     public async Task<Result<Guid>> Create(Guid userId, CreateTicketRequest request)
     {
         var caller = await context.ProjectMembers
             .FirstOrDefaultAsync(pm => pm.ProjectId == request.ProjectId && pm.UserId == userId && pm.Status == MemberStatus.Active);
-        if (caller == null){ return new Result<Guid>(ErrorType.Forbidden, "Access denied");}
+        if (caller == null || caller.Role != ProjectRole.Tester)
+        {
+            return new Result<Guid>(ErrorType.Forbidden, "Only testers can create tickets");
+        }
 
         var project = await context.Projects.FirstOrDefaultAsync(p => p.Id == request.ProjectId);
         if (project == null){ return new Result<Guid>(ErrorType.NotFound, "Project not found");}
@@ -130,9 +135,16 @@ public class TicketService : ITicketService
                 .Where(t => t.ProjectId == request.ProjectId.Value)
                 .MaxAsync(t => (int?)t.Number) ?? 0;
 
+            var authorUserId = await context.ProjectMembers
+                .Where(pm => pm.Id == ticket.AuthorId)
+                .Select(pm => pm.UserId)
+                .FirstOrDefaultAsync();
+            var destAuthor = await context.ProjectMembers
+                .FirstOrDefaultAsync(pm => pm.ProjectId == request.ProjectId.Value && pm.UserId == authorUserId && pm.Status == MemberStatus.Active && pm.Role != null);
+
             ticket.Number = maxNumber + 1;
             ticket.ProjectId = request.ProjectId.Value;
-            ticket.AuthorId = destLead.Id;
+            ticket.AuthorId = destAuthor?.Id ?? destLead.Id;
             ticket.VerifierId = null;
             ticket.Status = TicketStatus.OnReview;
         }
@@ -151,8 +163,8 @@ public class TicketService : ITicketService
 
         if (request.Description != null) { ticket.Description = request.Description; }
         if (request.Steps != null) { ticket.Steps = request.Steps; }
-        if (request.ExpectedResult != null) { ticket.ExpectedResult = request.ExpectedResult; }
-        if (request.ActualResult != null) { ticket.ActualResult = request.ActualResult; }
+        if (request.ExpectedResult != null) { ticket.ExpectedResult = string.IsNullOrWhiteSpace(request.ExpectedResult) ? null : request.ExpectedResult; }
+        if (request.ActualResult != null) { ticket.ActualResult = string.IsNullOrWhiteSpace(request.ActualResult) ? null : request.ActualResult; }
         if (request.Priority.HasValue) { ticket.Priority = request.Priority.Value; }
 
         var history = new HistoryEntryEntity
@@ -187,9 +199,25 @@ public class TicketService : ITicketService
             return new Result<int>(ErrorType.Forbidden, "Only project lead can delete ticket");
         }
 
-        if ((ticket.Status != TicketStatus.OnReview && ticket.Status != TicketStatus.InPool) || ticket.Reservation != null)
+        if (ticket.Status != TicketStatus.OnReview || ticket.Reservation != null)
         {
-            return new Result<int>(ErrorType.Conflict, "Can only delete tickets in OnReview or InPool status without reservation");
+            return new Result<int>(ErrorType.Conflict, "Can only delete tickets in OnReview status");
+        }
+
+        var authorUserId = await context.ProjectMembers
+            .Where(pm => pm.Id == ticket.AuthorId)
+            .Select(pm => pm.UserId)
+            .FirstOrDefaultAsync();
+        if (authorUserId != Guid.Empty && authorUserId != userId)
+        {
+            await context.Notifications.AddAsync(new NotificationEntity
+            {
+                Id = Guid.NewGuid(),
+                Text = $"Тикет #{ticket.Number} '{ticket.Title}' удалён руководителем",
+                CreatedAt = DateTime.UtcNow,
+                isRead = false,
+                UserId = authorUserId
+            });
         }
 
         context.Tickets.Remove(ticket);
@@ -215,9 +243,11 @@ public class TicketService : ITicketService
             return new Result<int>(ErrorType.Forbidden, "Only project lead can assign ticket");
         }
 
-        if (ticket.Status == TicketStatus.Done)
+        var canAssign = ticket.Status == TicketStatus.OnReview
+            || (ticket.Status == TicketStatus.InPool && ticket.Reservation == null);
+        if (!canAssign)
         {
-            return new Result<int>(ErrorType.Conflict, "Cannot assign finished ticket");
+            return new Result<int>(ErrorType.Conflict, "Can only assign ticket in OnReview or InPool status");
         }
 
         var devMember = await context.ProjectMembers
@@ -294,9 +324,9 @@ public class TicketService : ITicketService
             return new Result<int>(ErrorType.Forbidden, "Only project lead can send ticket to pool");
         }
 
-        if (ticket.Status == TicketStatus.Done)
+        if (ticket.Status != TicketStatus.OnReview)
         {
-            return new Result<int>(ErrorType.Conflict, "Cannot send finished ticket to pool");
+            return new Result<int>(ErrorType.Conflict, "Can only send ticket to pool from OnReview status");
         }
 
         if (ticket.Reservation != null)
@@ -339,9 +369,11 @@ public class TicketService : ITicketService
             return new Result<int>(ErrorType.Forbidden, "Only developers can take tickets from pool");
         }
 
-        if (ticket.Status != TicketStatus.InPool || ticket.Reservation != null)
+        var fromPool = ticket.Status == TicketStatus.InPool && ticket.Reservation == null;
+        var leadFromReview = caller.Role == ProjectRole.Lead && ticket.Status == TicketStatus.OnReview && ticket.Reservation == null;
+        if (!fromPool && !leadFromReview)
         {
-            return new Result<int>(ErrorType.Conflict, "Ticket is not available in pool");
+            return new Result<int>(ErrorType.Conflict, "Ticket is not available to take");
         }
 
         ticket.Reservation = new ReservationEntity
@@ -357,7 +389,7 @@ public class TicketService : ITicketService
         var history = new HistoryEntryEntity
         {
             Id = Guid.NewGuid(),
-            Text = "Тикет взят в работу из пула",
+            Text = fromPool ? "Тикет взят в работу из пула" : "Тикет взят в работу руководителем",
             CreatedAt = DateTime.UtcNow,
             TicketId = ticket.Id,
             AuthorId = caller.Id
@@ -465,9 +497,9 @@ public class TicketService : ITicketService
             return new Result<int>(ErrorType.Forbidden, "Only assigned developer can submit fix");
         }
 
-        if (ticket.Status != TicketStatus.InProgress && ticket.Status != TicketStatus.Rework)
+        if (ticket.Status != TicketStatus.InProgress)
         {
-            return new Result<int>(ErrorType.Conflict, "Can only submit fix for in-progress or rework ticket");
+            return new Result<int>(ErrorType.Conflict, "Can only submit fix for in-progress ticket");
         }
 
         var fix = new FixEntity
@@ -539,8 +571,8 @@ public class TicketService : ITicketService
 
         var caller = await context.ProjectMembers
             .Include(pm => pm.User)
-            .FirstOrDefaultAsync(pm => pm.ProjectId == ticket.ProjectId && pm.UserId == userId && pm.Status == MemberStatus.Active);
-        if (caller == null || (caller.Role != ProjectRole.Tester && caller.Role != ProjectRole.Lead))
+            .FirstOrDefaultAsync(pm => pm.ProjectId == ticket.ProjectId && pm.UserId == userId && pm.Status == MemberStatus.Active && pm.Role != null);
+        if (caller == null || caller.Role != ProjectRole.Tester)
         {
             return new Result<int>(ErrorType.Forbidden, "Only testers can take tickets for check");
         }
@@ -548,6 +580,11 @@ public class TicketService : ITicketService
         if (ticket.Status != TicketStatus.OnCheck)
         {
             return new Result<int>(ErrorType.Conflict, "Ticket is not ready for check");
+        }
+
+        if (ticket.VerifierId.HasValue && ticket.VerifierId.Value != caller.Id)
+        {
+            return new Result<int>(ErrorType.Conflict, "Ticket is already being checked by another tester");
         }
 
         ticket.VerifierId = caller.Id;
@@ -579,14 +616,14 @@ public class TicketService : ITicketService
 
         var caller = await context.ProjectMembers
             .FirstOrDefaultAsync(pm => pm.ProjectId == ticket.ProjectId && pm.UserId == userId && pm.Status == MemberStatus.Active);
-        if (caller == null || (caller.Role != ProjectRole.Tester && caller.Role != ProjectRole.Lead))
+        if (caller == null || caller.Role != ProjectRole.Tester)
         {
             return new Result<int>(ErrorType.Forbidden, "Only testers can accept fixes");
         }
 
-        if (ticket.VerifierId.HasValue && ticket.VerifierId.Value != caller.Id && caller.Role != ProjectRole.Lead)
+        if (ticket.VerifierId.HasValue && ticket.VerifierId.Value != caller.Id)
         {
-            return new Result<int>(ErrorType.Forbidden, "Only assigned verifier or project lead can accept fix");
+            return new Result<int>(ErrorType.Forbidden, "Only assigned verifier can accept fix");
         }
 
         if (ticket.Status != TicketStatus.OnCheck)
@@ -603,24 +640,17 @@ public class TicketService : ITicketService
             return new Result<int>(ErrorType.Conflict, "No fix found for ticket");
         }
 
+        var releaseResult = await projectService.GetOrAddRelease(ticket.ProjectId, latestFix.ReleaseVersion, userId);
+        if (!releaseResult.IsSuccess)
+        {
+            return new Result<int>(releaseResult.ErrorType, releaseResult.TextError ?? "Cannot get release");
+        }
+
         latestFix.Decision = FixDecision.Accepted;
         latestFix.CheckComment = request.Comment;
 
-        var release = await context.Releases
-            .FirstOrDefaultAsync(r => r.ProjectId == ticket.ProjectId && r.Version == latestFix.ReleaseVersion);
-        if (release == null)
-        {
-            release = new ReleaseEntity
-            {
-                Id = Guid.NewGuid(),
-                ProjectId = ticket.ProjectId,
-                Version = latestFix.ReleaseVersion,
-                CreatedAt = DateTime.UtcNow
-            };
-            await context.Releases.AddAsync(release);
-        }
-
-        ticket.ReleaseId = release.Id;
+        ticket.ReleaseId = releaseResult.Value!.Id;
+        ticket.VerifierId ??= caller.Id;
 
         var pendingDeadlines = await context.DeadlineChangeRequests
             .Where(d => d.TicketId == ticket.Id && d.Decision == DeadlineDecision.Pending)
@@ -676,14 +706,14 @@ public class TicketService : ITicketService
 
         var caller = await context.ProjectMembers
             .FirstOrDefaultAsync(pm => pm.ProjectId == ticket.ProjectId && pm.UserId == userId && pm.Status == MemberStatus.Active);
-        if (caller == null || (caller.Role != ProjectRole.Tester && caller.Role != ProjectRole.Lead))
+        if (caller == null || caller.Role != ProjectRole.Tester)
         {
             return new Result<int>(ErrorType.Forbidden, "Only testers can return fixes");
         }
 
-        if (ticket.VerifierId.HasValue && ticket.VerifierId.Value != caller.Id && caller.Role != ProjectRole.Lead)
+        if (ticket.VerifierId.HasValue && ticket.VerifierId.Value != caller.Id)
         {
-            return new Result<int>(ErrorType.Forbidden, "Only assigned verifier or project lead can return fix");
+            return new Result<int>(ErrorType.Forbidden, "Only assigned verifier can return fix");
         }
 
         if (ticket.Status != TicketStatus.OnCheck)
@@ -701,17 +731,8 @@ public class TicketService : ITicketService
             latestFix.CheckComment = request.Comment.Trim();
         }
 
-        var comment = new CommentEntity
-        {
-            Id = Guid.NewGuid(),
-            Text = request.Comment.Trim(),
-            CreatedAt = DateTime.UtcNow,
-            TicketId = ticket.Id,
-            AuthorId = caller.Id
-        };
-        await context.Comments.AddAsync(comment);
-
         ticket.Status = TicketStatus.Rework;
+        ticket.VerifierId = null;
 
         var history = new HistoryEntryEntity
         {
@@ -762,7 +783,7 @@ public class TicketService : ITicketService
             return new Result<int>(ErrorType.Forbidden, "Only assigned developer can request deadline change");
         }
 
-        if (ticket.Status == TicketStatus.Done || ticket.Status == TicketStatus.OnReview || ticket.Status == TicketStatus.InPool)
+        if (ticket.Status == TicketStatus.Done || ticket.Status == TicketStatus.OnCheck || ticket.Status == TicketStatus.OnReview || ticket.Status == TicketStatus.InPool)
         {
             return new Result<int>(ErrorType.Conflict, "Cannot request deadline for ticket in current status");
         }
@@ -931,7 +952,7 @@ public class TicketService : ITicketService
 
         var caller = await context.ProjectMembers
             .Include(pm => pm.User)
-            .FirstOrDefaultAsync(pm => pm.ProjectId == ticket.ProjectId && pm.UserId == userId && pm.Status == MemberStatus.Active);
+            .FirstOrDefaultAsync(pm => pm.ProjectId == ticket.ProjectId && pm.UserId == userId && pm.Status == MemberStatus.Active && pm.Role != null);
         if (caller == null)
         {
             return new Result<CommentResponse>(ErrorType.Forbidden, "Access denied");
@@ -962,8 +983,20 @@ public class TicketService : ITicketService
         return new Result<CommentResponse>(new CommentResponse(comment.Id, comment.Text, comment.CreatedAt, caller.Id, caller.User.FullName));
     }
 
+    private const long MaxAttachmentSizeBytes = 20L * 1024 * 1024;
+
     public async Task<Result<AttachmentResponse>> AddAttachment(Guid ticketId, string filePath, long size, AttachmentType type, Guid userId)
     {
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return new Result<AttachmentResponse>(ErrorType.BadRequest, "FilePath is required");
+        }
+
+        if (size <= 0 || size > MaxAttachmentSizeBytes)
+        {
+            return new Result<AttachmentResponse>(ErrorType.BadRequest, "File size cannot exceed 20 MB");
+        }
+
         var ticket = await context.Tickets.FirstOrDefaultAsync(t => t.Id == ticketId);
         if (ticket == null)
         {
@@ -972,10 +1005,15 @@ public class TicketService : ITicketService
 
         var caller = await context.ProjectMembers
             .Include(pm => pm.User)
-            .FirstOrDefaultAsync(pm => pm.ProjectId == ticket.ProjectId && pm.UserId == userId && pm.Status == MemberStatus.Active);
+            .FirstOrDefaultAsync(pm => pm.ProjectId == ticket.ProjectId && pm.UserId == userId && pm.Status == MemberStatus.Active && pm.Role != null);
         if (caller == null)
         {
             return new Result<AttachmentResponse>(ErrorType.Forbidden, "Access denied");
+        }
+
+        if (ticket.Status == TicketStatus.OnCheck || ticket.Status == TicketStatus.Done)
+        {
+            return new Result<AttachmentResponse>(ErrorType.Conflict, "Cannot add attachments to ticket in OnCheck or Done status");
         }
 
         var attachment = new AttachmentEntity
@@ -989,10 +1027,16 @@ public class TicketService : ITicketService
         };
         await context.Attachments.AddAsync(attachment);
 
+        var rawFileName = Path.GetFileName(filePath.Trim());
+        var underscoreIndex = rawFileName.IndexOf('_');
+        var displayFileName = underscoreIndex == 36 && Guid.TryParse(rawFileName[..36], out _)
+            ? rawFileName[(underscoreIndex + 1)..]
+            : rawFileName;
+
         var history = new HistoryEntryEntity
         {
             Id = Guid.NewGuid(),
-            Text = $"Добавлено вложение: {filePath.Trim()}",
+            Text = $"Добавлено вложение: {displayFileName}",
             CreatedAt = DateTime.UtcNow,
             TicketId = ticket.Id,
             AuthorId = caller.Id
@@ -1026,7 +1070,7 @@ public class TicketService : ITicketService
         }
 
         var isMember = await context.ProjectMembers
-            .AnyAsync(pm => pm.ProjectId == ticket.ProjectId && pm.UserId == userId && pm.Status == MemberStatus.Active);
+            .AnyAsync(pm => pm.ProjectId == ticket.ProjectId && pm.UserId == userId && pm.Status == MemberStatus.Active && pm.Role != null);
         if (!isMember)
         {
             return new Result<TicketDetailsResponse>(ErrorType.Forbidden, "Access denied");
@@ -1096,7 +1140,7 @@ public class TicketService : ITicketService
     public async Task<Result<List<TicketShortResponse>>> GetProjectTickets(Guid projectId, TicketStatus? status, Priority? priority, Guid? assigneeId, string? search, Guid userId)
     {
         var isMember = await context.ProjectMembers
-            .AnyAsync(pm => pm.ProjectId == projectId && pm.UserId == userId && pm.Status == MemberStatus.Active);
+            .AnyAsync(pm => pm.ProjectId == projectId && pm.UserId == userId && pm.Status == MemberStatus.Active && pm.Role != null);
         if (!isMember)
         {
             return new Result<List<TicketShortResponse>>(ErrorType.Forbidden, "Access denied");
@@ -1163,7 +1207,7 @@ public class TicketService : ITicketService
     public async Task<Result<List<TicketShortResponse>>> GetMyTickets(Guid userId)
     {
         var memberIds = await context.ProjectMembers
-            .Where(pm => pm.UserId == userId && pm.Status == MemberStatus.Active)
+            .Where(pm => pm.UserId == userId && pm.Status == MemberStatus.Active && pm.Role != null)
             .Select(pm => pm.Id)
             .ToListAsync();
 

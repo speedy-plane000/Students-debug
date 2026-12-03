@@ -20,7 +20,7 @@
 						<h2>Основная информация</h2>
 						<div class="field" data-field="name"><label for="name">Название проекта *</label><input class="input" id="name" name="name" autocomplete="off"><div class="field-error"></div></div>
 						<div class="field" data-field="code"><label for="code">Код проекта *</label><input class="input" id="code" name="code" maxlength="6" autocomplete="off"><div class="hint">Код используется в номерах тикетов. Например, NTF-1.</div><div class="field-error"></div></div>
-						<div class="field" data-field="description"><label for="description">Описание</label><textarea class="textarea" id="description" name="description" style="min-height:90px"></textarea></div>
+						<div class="field" data-field="description"><label for="description">Описание</label><textarea class="textarea" id="description" name="description" style="min-height:90px"></textarea><div class="field-error"></div></div>
 					</section>
 					<section class="card">
 						<h2>Git-репозиторий</h2>
@@ -47,6 +47,7 @@
 			<div class="modal-foot"><button class="btn" type="button" data-close>Отмена</button><button class="btn btn-danger" id="delete-confirm" type="button">Удалить проект</button></div>
 		</div>
 	</div>
+	<script src="js/api.js"></script>
 	<script src="js/store.js"></script>
 	<script src="js/ui.js"></script>
 	<script src="js/pages/project-settings.js"></script>

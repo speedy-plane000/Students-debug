@@ -128,7 +128,13 @@ const UI = (() => {
 	const attachments = ({ button, input, list, errorBox, initial = [] }) => {
 		let files = initial.map(f => ({ ...f }));
 		const render = () => {
-			list.innerHTML = files.map((f, i) => `<div class="file"><span class="ico">${icon(String(f.type).startsWith('image/') ? 'img' : 'file')}</span><div><b>${esc(f.name)}</b><small>${fmtSize(f.size)} · Файл загружен</small></div><button class="x" type="button" data-remove="${i}" aria-label="Убрать файл">${icon('x')}</button></div>`).join('');
+			list.innerHTML = files.map((f, i) => {
+				const action = f.raw
+					? `<button class="x" type="button" data-remove="${i}" aria-label="Убрать файл">${icon('x')}</button>`
+					: (f.url ? `<a class="act" href="${esc(f.url)}" download="${esc(f.name)}" target="_blank" rel="noopener noreferrer" aria-label="Скачать">${icon('download')}</a>` : '');
+				const note = f.raw ? 'Готов к отправке' : 'Файл загружен';
+				return `<div class="file"><span class="ico">${icon(String(f.type).startsWith('image/') ? 'img' : 'file')}</span><div><b>${esc(f.name)}</b><small>${fmtSize(f.size)} · ${note}</small></div>${action}</div>`;
+			}).join('');
 		};
 		const showErrors = problems => {
 			if (!errorBox) return;
@@ -142,7 +148,7 @@ const UI = (() => {
 			Array.from(input.files).forEach(file => {
 				const message = Store.validateFile(file);
 				if (message) problems.push({ name: file.name, message });
-				else files.push({ name: file.name, size: file.size, type: file.type });
+				else files.push({ name: file.name, size: file.size, type: file.type, raw: file });
 			});
 			input.value = '';
 			showErrors(problems);
@@ -196,10 +202,8 @@ const Shell = (() => {
 	};
 
 	const ACTIVE_ASSIGNED = ['Назначен', 'В работе', 'Приостановлен', 'На доработке', 'На проверке'];
-	const workBlock = (role, projectId) => {
-		const me = Store.currentUser().id;
-		const tickets = Store.tickets(projectId);
-		const mine = tickets.filter(t => t.assigneeId === me && ACTIVE_ASSIGNED.includes(t.status)).length;
+	const workBlock = (role, tickets = [], me = null) => {
+		const mine = tickets.filter(t => me && t.assigneeId === me && ACTIVE_ASSIGNED.includes(t.status)).length;
 		const common = tickets.filter(t => t.status === 'В общем списке').length;
 		if (role === 'manager') {
 			const count = tickets.filter(t => t.status === 'На рассмотрении').length;
@@ -215,8 +219,7 @@ const Shell = (() => {
 		return '';
 	};
 
-	const renderNotifications = () => {
-		const list = Store.notifications();
+	const formatNotificationsHtml = list => {
 		const unread = list.filter(n => !n.read).length;
 		const items = list.length
 			? list.map(n => `<a class="dd-item${n.read ? ' read' : ''}" href="#" data-notification="${n.id}" data-link="${esc(n.link || '')}" data-project="${esc(n.projectId || '')}"><b>${esc(n.text)}</b><small>${UI.fmtAgo(n.at)}</small></a>`).join('')
@@ -224,35 +227,18 @@ const Shell = (() => {
 		return { unread, html: `<div class="dd-head">Уведомления <span class="count">${unread}</span></div>${items}<button class="dd-foot" id="read-all" type="button">Отметить все прочитанными</button>` };
 	};
 
-	const init = ({ roles = null, active = '', project = true, crumbs = [] } = {}) => {
-		const params = new URLSearchParams(location.search);
-		const user = Store.currentUser();
-		if (!user) {
-			location.replace('login.html');
-			return null;
-		}
-		const forced = params.get('project');
-		if (forced && Store.membership(forced, user.id)) Store.setProjectId(forced);
-		if (!project) Store.setProjectId(null);
-		const proj = Store.getProjectId() ? Store.project(Store.getProjectId()) : null;
-		const member = proj ? Store.membership(proj.id) : null;
-		const role = member && member.status === 'active' ? member.role : null;
-		if (project && (!proj || !role || (roles && !roles.includes(role)))) {
-			location.replace('projects.html');
-			return null;
-		}
-
-		const nav = navItems(project ? role : null).map(i => `<a href="${i.href}"${i.key === active ? ' class="active"' : ''}>${icon(i.icon)}${i.label}</a>`).join('');
+	const mountChrome = ({ user, proj, role, crumbs, ticketsList, memberId, notificationsList, onMarkAllRead, onMarkRead, onLogout }) => {
+		const nav = navItems(proj ? role : null).map(i => `<a href="${i.href}"${i.key === activeKey ? ' class="active"' : ''}>${icon(i.icon)}${i.label}</a>`).join('');
 		const sidebar = document.createElement('aside');
 		sidebar.className = 'sidebar';
 		sidebar.innerHTML = `<a class="brand" href="projects.html"><span class="logo">${icon('layers')}</span>Контур</a>
 			<nav class="nav">${nav}</nav>
-			${project ? workBlock(role, proj.id) : ''}
-			<div class="side-user"><span class="avatar">${UI.initials(user.name)}</span><div><b>${esc(user.name)}</b>${project ? `<small>${Store.ROLES[role]}</small>` : ''}</div></div>`;
+			${proj ? workBlock(role, ticketsList, memberId) : ''}
+			<div class="side-user"><span class="avatar">${UI.initials(user.name)}</span><div><b>${esc(user.name)}</b>${proj ? `<small>${Store.ROLES[role]}</small>` : ''}</div></div>`;
 
 		const crumbList = typeof crumbs === 'function' ? crumbs(proj) : crumbs;
 		const crumbHtml = crumbList.map(c => typeof c === 'string' ? esc(c) : `<a href="${c[1]}">${esc(c[0])}</a>`).join(' / ');
-		const n = renderNotifications();
+		const n = formatNotificationsHtml(notificationsList);
 		const main = $('main.content');
 		const wrap = document.createElement('div');
 		wrap.className = 'main';
@@ -266,28 +252,32 @@ const Shell = (() => {
 		document.body.prepend(sidebar);
 
 		const dropdown = $('#notifications');
-		$('#logout').addEventListener('click', () => Store.setCurrentUser(null));
+		const refreshNotifications = freshList => {
+			const fresh = formatNotificationsHtml(freshList);
+			dropdown.innerHTML = fresh.html;
+			const bell = $('#bell');
+			const dot = $('#bell .dot');
+			if (fresh.unread && !dot) bell.insertAdjacentHTML('beforeend', '<span class="dot"></span>');
+			else if (!fresh.unread && dot) dot.remove();
+		};
+
+		$('#logout').addEventListener('click', async e => {
+			e.preventDefault();
+			await onLogout();
+			location.href = 'login.html';
+		});
 		$('#bell').addEventListener('click', () => dropdown.classList.toggle('open'));
-		dropdown.addEventListener('click', e => {
+		dropdown.addEventListener('click', async e => {
 			if (e.target.closest('#read-all')) {
-				Store.markAllRead();
-				const fresh = renderNotifications();
-				dropdown.innerHTML = fresh.html;
-				const dot = $('#bell .dot');
-				if (dot) dot.remove();
+				const freshList = await onMarkAllRead();
+				refreshNotifications(freshList);
 				return;
 			}
 			const item = e.target.closest('[data-notification]');
 			if (!item) return;
 			e.preventDefault();
-			Store.markRead(item.dataset.notification);
-			const link = item.dataset.link;
-			if (link && item.dataset.project) {
-				const target = `${link}${link.includes('?') ? '&' : '?'}project=${item.dataset.project}`;
-				location.href = target;
-			} else {
-				item.classList.add('read');
-			}
+			const updated = await onMarkRead(item.dataset.notification);
+			refreshNotifications(updated);
 		});
 		document.addEventListener('click', e => {
 			if (dropdown.classList.contains('open') && !e.target.closest('#notifications') && !e.target.closest('#bell')) dropdown.classList.remove('open');
@@ -296,8 +286,88 @@ const Shell = (() => {
 			if (e.key === 'Escape') dropdown.classList.remove('open');
 		});
 		UI.showFlash();
-		return { user, project: proj, member, role, params };
 	};
 
-	return { init };
+	let activeKey = '';
+
+	const initAsync = async ({ roles = null, active = '', project = true, crumbs = [] } = {}) => {
+		activeKey = active;
+		const params = new URLSearchParams(location.search);
+		const meRes = await Api.users.me();
+		if (!meRes.ok || !meRes.data) {
+			location.replace('login.html');
+			return null;
+		}
+		const user = Api.normalizeUser(meRes.data);
+
+		const forced = params.get('project');
+		if (forced) Api.setProjectId(forced);
+		if (!project) Api.setProjectId(null);
+
+		let proj = null;
+		let member = null;
+		let membersList = [];
+		let ticketsList = [];
+		let role = null;
+
+		if (project) {
+			const projectId = Api.getProjectId();
+			if (!projectId) {
+				location.replace('projects.html');
+				return null;
+			}
+			const [projRes, membersRes, ticketsRes] = await Promise.all([
+				Api.projects.getById(projectId),
+				Api.projects.members(projectId),
+				Api.tickets.byProject(projectId)
+			]);
+			if (!projRes.ok || !projRes.data) {
+				Api.setProjectId(null);
+				location.replace('projects.html');
+				return null;
+			}
+			proj = Api.normalizeProject(projRes.data);
+			membersList = membersRes.ok && Array.isArray(membersRes.data) ? membersRes.data.map(Api.normalizeMember) : [];
+			member = membersList.find(m => m.userId === user.id) || null;
+			role = member && member.status === 'active' ? member.role : proj.role;
+			if (!role || (roles && !roles.includes(role))) {
+				location.replace('projects.html');
+				return null;
+			}
+			ticketsList = ticketsRes.ok && Array.isArray(ticketsRes.data) ? ticketsRes.data.map(Api.normalizeTicketShort) : [];
+		}
+
+		const notifRes = await Api.notifications.list();
+		let notificationsList = notifRes.ok && Array.isArray(notifRes.data)
+			? notifRes.data.map(Api.normalizeNotification)
+			: [];
+
+		mountChrome({
+			user,
+			proj,
+			role,
+			crumbs,
+			ticketsList,
+			memberId: member ? member.id : null,
+			notificationsList,
+			onMarkAllRead: async () => {
+				await Api.notifications.markAllRead();
+				notificationsList = notificationsList.map(n => ({ ...n, read: true, isRead: true }));
+				return notificationsList;
+			},
+			onMarkRead: async id => {
+				await Api.notifications.markRead(id);
+				notificationsList = notificationsList.map(n => (n.id === id ? { ...n, read: true, isRead: true } : n));
+				return notificationsList;
+			},
+			onLogout: async () => {
+				await Api.users.logout();
+				Api.setProjectId(null);
+			}
+		});
+
+		return { user, project: proj, member, members: membersList, tickets: ticketsList, role, params };
+	};
+
+	return { initAsync };
 })();

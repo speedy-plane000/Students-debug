@@ -1,6 +1,13 @@
 const { $, $$ } = UI;
 
-if (Store.currentUser()) location.replace('projects.html');
+(async () => {
+	try {
+		const res = await Api.users.me({ skipAuthRedirect: true });
+		if (res.ok && res.data) location.replace('projects.html');
+	} catch {
+		// ignore if server is unreachable on initial check
+	}
+})();
 
 const forms = { login: $('#login-form'), register: $('#register-form') };
 const copy = {
@@ -14,7 +21,6 @@ const setMode = next => {
 	$('#auth-title').textContent = copy[next].title;
 	$('#auth-sub').textContent = copy[next].sub;
 	$('#auth-error').classList.add('hidden');
-	$('#demo-hint').classList.toggle('hidden', next !== 'login');
 	UI.clearFieldErrors(document);
 	const first = $('input', forms[next]);
 	if (first) first.focus();
@@ -49,7 +55,7 @@ const withBusy = async (form, action) => {
 	try {
 		await action();
 	} catch (error) {
-		showError('Не удалось выполнить запрос. Откройте сайт через Live Server или https.');
+		showError('Не удалось выполнить запрос. Проверьте, запущен ли сервер.');
 	} finally {
 		button.disabled = false;
 	}

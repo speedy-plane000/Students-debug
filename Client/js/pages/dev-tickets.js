@@ -1,15 +1,16 @@
-const ctx = Shell.init({ roles: ['developer', 'manager'], active: 'tickets', crumbs: project => [project.name, 'Тикеты'] });
-if (ctx) {
+(async () => {
+	const ctx = await Shell.initAsync({ roles: ['developer', 'manager'], active: 'tickets', crumbs: project => [project.name, 'Тикеты'] });
+	if (!ctx) return;
 	const { $, esc } = UI;
 	const project = ctx.project;
-	const me = ctx.user.id;
+	const myMemberId = ctx.member ? ctx.member.id : null;
+	const allTickets = ctx.tickets || [];
 	const MINE = ['Назначен', 'В работе', 'Приостановлен', 'На доработке', 'На проверке'];
 	let list = ctx.params.get('list') === 'common' ? 'common' : 'mine';
 
-	const all = () => Store.tickets(project.id);
 	const sets = {
-		mine: () => all().filter(t => t.assigneeId === me && MINE.includes(t.status)),
-		common: () => all().filter(t => t.status === 'В общем списке')
+		mine: () => allTickets.filter(t => myMemberId && t.assigneeId === myMemberId && MINE.includes(t.status)),
+		common: () => allTickets.filter(t => t.status === 'В общем списке')
 	};
 
 	$('#f-status').innerHTML = `<option value="">Все статусы</option>${MINE.map(s => `<option>${s}</option>`).join('')}`;
@@ -18,12 +19,12 @@ if (ctx) {
 		const out = [];
 		if (list === 'mine') {
 			const assigned = sets.mine().find(t => t.status === 'Назначен');
-			if (assigned) out.push(TicketView.banner('info', `Вам назначен тикет ${assigned.number}`, `${Store.user(project.ownerId).name} назначила вас исполнителем. Срок выполнения: ${UI.fmtFull(assigned.dueAt).replace(' в ', ', ')}.`));
-			const returned = sets.mine().find(t => t.status === 'На доработке' && t.returnReason);
-			if (returned) out.push(TicketView.banner('error', `Тикет ${returned.number} возвращён на доработку`, `${Store.user(returned.returnReason.authorId).name}: «${returned.returnReason.text}»`));
+			if (assigned) out.push(TicketView.banner('info', `Вам назначен тикет ${assigned.number}`, `${project.ownerName} назначил(а) вас исполнителем. Срок выполнения: ${UI.fmtFull(assigned.dueAt).replace(' в ', ', ')}.`));
+			const returned = sets.mine().find(t => t.status === 'На доработке');
+			if (returned) out.push(TicketView.banner('error', `Тикет ${returned.number} возвращён на доработку`, 'Откройте карточку тикета, чтобы посмотреть комментарий тестировщика.'));
 		} else {
 			const newest = sets.common()[0];
-			if (newest) out.push(TicketView.banner('info', `Новый тикет в общем списке — ${newest.number}`, `${Store.user(newest.authorId).name} добавил(а) тикет «${newest.title}». Исполнитель пока не назначен.`));
+			if (newest) out.push(TicketView.banner('info', `Новый тикет в общем списке — ${newest.number}`, `${newest.authorName} добавил(а) тикет «${newest.title}». Исполнитель пока не назначен.`));
 		}
 		$('#banners').innerHTML = out.join('');
 	};
@@ -49,7 +50,7 @@ if (ctx) {
 		const priority = $('#f-priority').value;
 		const rows = base.filter(t => (!query || t.number.toLowerCase().includes(query) || t.title.toLowerCase().includes(query)) && (!status || t.status === status) && (!priority || t.priority === priority));
 		$('#rows').innerHTML = rows.length
-			? rows.map(t => `<a class="t-row" href="dev-ticket.html?id=${t.id}"><div><span class="id">${esc(t.number)}</span><span class="name">${esc(t.title)}</span></div><div>${UI.statusChip(t.status)}</div><div class="${UI.priorityClass(t.priority)}">${esc(t.priority)}</div><div>${t.assigneeId ? esc(Store.user(t.assigneeId).name) : 'Не назначен'}</div><div class="muted">${UI.fmtDue(t.dueAt)}</div></a>`).join('')
+			? rows.map(t => `<a class="t-row" href="dev-ticket.html?id=${t.id}"><div><span class="id">${esc(t.number)}</span><span class="name">${esc(t.title)}</span></div><div>${UI.statusChip(t.status)}</div><div class="${UI.priorityClass(t.priority)}">${esc(t.priority)}</div><div>${t.assigneeName ? esc(t.assigneeName) : 'Не назначен'}</div><div class="muted">${UI.fmtDue(t.dueAt)}</div></a>`).join('')
 			: `<div class="empty" style="border:0">${base.length ? '<b>Ничего не найдено</b>Измените условия поиска или фильтры.' : list === 'mine' ? '<b>Назначенных тикетов нет</b>Возьмите свободный тикет из общего списка.' : '<b>Свободных тикетов нет</b>Здесь появятся тикеты, которые руководитель отправит в общий список.'}</div>`;
 		$('#shown').textContent = `Показано ${rows.length} из ${base.length} ${UI.plural(base.length, ['тикета', 'тикетов', 'тикетов'])}`;
 	};
@@ -78,4 +79,4 @@ if (ctx) {
 	['#q', '#f-status', '#f-priority'].forEach(id => $(id).addEventListener('input', renderRows));
 
 	render();
-}
+})();

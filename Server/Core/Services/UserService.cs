@@ -15,7 +15,8 @@ public class UserService : IUserService
     }
     public async Task<Result<string>> Register(CreateUserRequest request)
     {
-        var isExistEmail = await context.Users.AnyAsync(u => u.Email == request.Email);
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        var isExistEmail = await context.Users.AnyAsync(u => u.Email.ToLower() == normalizedEmail);
         if(isExistEmail == true)
         {
             return new Result<string>(ErrorType.Conflict,"already exist");
@@ -24,9 +25,9 @@ public class UserService : IUserService
         var user = new UserEntity
         {
             Id = Guid.NewGuid(),
-            FullName = request.FullName,
+            FullName = request.FullName.Trim(),
             PasswordHash = passwordHasher.Generate(request.Password),
-            Email = request.Email
+            Email = normalizedEmail
         };
         
         await context.Users.AddAsync(user);
@@ -55,7 +56,8 @@ public class UserService : IUserService
     }
     public async Task<UserEntity?> GetByEmail(string email)
     {   
-        return await context.Users.FirstOrDefaultAsync(u => u.Email == email);
+        var normalizedEmail = email.Trim().ToLowerInvariant();
+        return await context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedEmail);
     }
     public async Task<Result<UserResponse>> GetMe(Guid userId)
     {

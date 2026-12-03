@@ -55,7 +55,13 @@ public class UserController : ControllerBase
         var result = await userService.GetMe(userId);
         if (!result.IsSuccess)
         {
-            return NotFound(result.TextError);
+            Response.Cookies.Delete("tasty-cookies", new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = Request.IsHttps,
+                SameSite = SameSiteMode.Lax
+            });
+            return Unauthorized(result.TextError);
         }
         return Ok(result.Value);
     }

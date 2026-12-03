@@ -157,6 +157,8 @@ public class AddCommentRequestValidator : AbstractValidator<AddCommentRequest>
 
 public class AddAttachmentRequestValidator : AbstractValidator<AddAttachmentRequest>
 {
+    private const long MaxAttachmentSizeBytes = 20L * 1024 * 1024;
+
     public AddAttachmentRequestValidator()
     {
         RuleLevelCascadeMode = CascadeMode.Stop;
@@ -165,7 +167,8 @@ public class AddAttachmentRequestValidator : AbstractValidator<AddAttachmentRequ
             .NotEmpty().WithMessage("FilePath is required");
 
         RuleFor(t => t.Size)
-            .GreaterThan(0).WithMessage("Size must be greater than 0");
+            .GreaterThan(0).WithMessage("Size must be greater than 0")
+            .LessThanOrEqualTo(MaxAttachmentSizeBytes).WithMessage("File size cannot exceed 20 MB");
 
         RuleFor(t => t.Type)
             .IsInEnum().WithMessage("Invalid attachment type");

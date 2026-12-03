@@ -23,7 +23,7 @@ public class ProjectService : IProjectService
             Code = request.Code,
             Name = request.Name,
             RepositoryUrl = request.RepositoryUrl,
-            Description = request.Description == null ? "" : request.Description
+            Description = request.Description
         };
 
         var ownerMember = new ProjectMemberEntity
@@ -71,7 +71,7 @@ public class ProjectService : IProjectService
         }
 
         if (request.Name != null) { project.Name = request.Name; }
-        if (request.Description != null) { project.Description = request.Description; }
+        if (request.Description != null) { project.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description; }
         if (request.RepositoryUrl != null) { project.RepositoryUrl = request.RepositoryUrl; }
 
         await context.SaveChangesAsync();
@@ -119,7 +119,8 @@ public class ProjectService : IProjectService
             return new Result<InviteMemberResponse>(ErrorType.Forbidden, "Only project lead can invite members");
         }
 
-        var user = await context.Users.FirstOrDefaultAsync(u => u.Email == request.Email);
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
+        var user = await context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedEmail);
         if (user == null)
         {
             return new Result<InviteMemberResponse>(ErrorType.NotFound, "User not found");
@@ -238,37 +239,22 @@ public class ProjectService : IProjectService
             return new Result<int>(ErrorType.Forbidden, "Cannot change role of project owner");
         }
 
-        if (member.Role == ProjectRole.Developer && request.Role != ProjectRole.Developer)
-        {
-            var openTickets = await context.Tickets
-                .Include(t => t.Reservation)
-                .Include(t => t.DeadlineChangeRequests)
-                .Where(t => t.ProjectId == projectId && t.Reservation != null && t.Reservation.DeveloperId == member.Id && t.Status != TicketStatus.Done)
-                .ToListAsync();
-
-            foreach (var ticket in openTickets)
-            {
-                if (ticket.Reservation != null)
-                {
-                    context.Reservations.Remove(ticket.Reservation);
-                    ticket.Reservation = null;
-                }
-                ticket.Status = TicketStatus.InPool;
-
-                foreach (var req in ticket.DeadlineChangeRequests.Where(r => r.AuthorId == member.Id && r.Decision == DeadlineDecision.Pending))
-                {
-                    req.Decision = DeadlineDecision.Rejected;
-                }
-            }
-        }
+        await ReleaseMemberDuties(projectId, member, request.Role, caller.Id);
 
         member.Role = request.Role;
-        member.Status = MemberStatus.Active;
+
+        var roleLabel = request.Role switch
+        {
+            ProjectRole.Lead => "Руководитель",
+            ProjectRole.Developer => "Разработчик",
+            ProjectRole.Tester => "Тестировщик",
+            _ => request.Role.ToString()
+        };
 
         await context.Notifications.AddAsync(new NotificationEntity
         {
             Id = Guid.NewGuid(),
-            Text = $"Вам назначена роль {request.Role} в проекте",
+            Text = $"Вам назначена роль «{roleLabel}» в проекте «{project.Name}»",
             CreatedAt = DateTime.UtcNow,
             isRead = false,
             UserId = member.UserId
@@ -307,34 +293,7 @@ public class ProjectService : IProjectService
             return new Result<int>(ErrorType.Forbidden, "Cannot remove project owner");
         }
 
-        var tickets = await context.Tickets
-            .Include(t => t.Reservation)
-            .Include(t => t.DeadlineChangeRequests)
-            .Where(t => t.ProjectId == projectId && t.Status != TicketStatus.Done && (
-                (t.Reservation != null && t.Reservation.DeveloperId == member.Id) ||
-                t.VerifierId == member.Id
-            ))
-            .ToListAsync();
-
-        foreach (var ticket in tickets)
-        {
-            if (ticket.Reservation != null && ticket.Reservation.DeveloperId == member.Id)
-            {
-                context.Reservations.Remove(ticket.Reservation);
-                ticket.Reservation = null;
-                ticket.Status = TicketStatus.InPool;
-
-                foreach (var req in ticket.DeadlineChangeRequests.Where(r => r.AuthorId == member.Id && r.Decision == DeadlineDecision.Pending))
-                {
-                    req.Decision = DeadlineDecision.Rejected;
-                }
-            }
-
-            if (ticket.VerifierId == member.Id)
-            {
-                ticket.VerifierId = null;
-            }
-        }
+        await ReleaseMemberDuties(projectId, member, nextRole: null, caller.Id);
 
         member.Status = MemberStatus.Removed;
         member.Role = null;
@@ -475,6 +434,90 @@ public class ProjectService : IProjectService
         await context.SaveChangesAsync();
 
         return new Result<ReleaseEntity>(release);
+    }
+
+    private static readonly TicketStatus[] OpenWorkStatuses =
+    [
+        TicketStatus.Assigned,
+        TicketStatus.InProgress,
+        TicketStatus.Paused,
+        TicketStatus.Rework
+    ];
+
+    private async Task ReleaseMemberDuties(Guid projectId, ProjectMemberEntity member, ProjectRole? nextRole, Guid callerMemberId)
+    {
+        var keepsWork = nextRole == ProjectRole.Developer || nextRole == ProjectRole.Lead;
+        var keepsReview = nextRole == ProjectRole.Tester;
+
+        if (keepsWork && keepsReview)
+        {
+            return;
+        }
+
+        var tickets = await context.Tickets
+            .Include(t => t.Reservation)
+            .Include(t => t.DeadlineChangeRequests)
+            .Where(t => t.ProjectId == projectId && t.Status != TicketStatus.Done && (
+                (!keepsWork && t.Reservation != null && t.Reservation.DeveloperId == member.Id) ||
+                (!keepsReview && t.VerifierId == member.Id)
+            ))
+            .ToListAsync();
+
+        foreach (var ticket in tickets)
+        {
+            if (!keepsWork && ticket.Reservation != null && ticket.Reservation.DeveloperId == member.Id)
+            {
+                if (OpenWorkStatuses.Contains(ticket.Status))
+                {
+                    await ReturnToPool(ticket, callerMemberId);
+                }
+                else if (ticket.Status == TicketStatus.OnCheck)
+                {
+                    foreach (var req in ticket.DeadlineChangeRequests.Where(r => r.AuthorId == member.Id && r.Decision == DeadlineDecision.Pending))
+                    {
+                        req.Decision = DeadlineDecision.Rejected;
+                    }
+                }
+            }
+
+            if (!keepsReview && ticket.VerifierId == member.Id)
+            {
+                ticket.VerifierId = null;
+                await context.HistoryEntries.AddAsync(new HistoryEntryEntity
+                {
+                    Id = Guid.NewGuid(),
+                    Text = "Проверка снята с тестировщика",
+                    CreatedAt = DateTime.UtcNow,
+                    TicketId = ticket.Id,
+                    AuthorId = callerMemberId
+                });
+            }
+        }
+    }
+
+    private async Task ReturnToPool(TicketEntity ticket, Guid callerMemberId)
+    {
+        if (ticket.Reservation != null)
+        {
+            context.Reservations.Remove(ticket.Reservation);
+            ticket.Reservation = null;
+        }
+
+        ticket.Status = TicketStatus.InPool;
+
+        foreach (var req in ticket.DeadlineChangeRequests.Where(r => r.Decision == DeadlineDecision.Pending))
+        {
+            req.Decision = DeadlineDecision.Rejected;
+        }
+
+        await context.HistoryEntries.AddAsync(new HistoryEntryEntity
+        {
+            Id = Guid.NewGuid(),
+            Text = "Исполнитель снят, тикет возвращён в пул",
+            CreatedAt = DateTime.UtcNow,
+            TicketId = ticket.Id,
+            AuthorId = callerMemberId
+        });
     }
 
     private async Task<string> GenerateUniqueInviteCode()
