@@ -53,14 +53,15 @@
 		$('#t-sub').textContent = `${t.number} · ${t.status} · Исполнитель: ${assignee}`;
 
 		const moveButton = s.canMove ? `<button class="btn" id="move-open" type="button"${s.request || s.attempts.left === 0 ? ' disabled' : ''}>Перенести срок</button>` : '';
+		const leadLink = ctx.role === 'manager' ? `<a class="btn" href="ticket.html?id=${t.id}">Режим руководителя</a>` : '';
 		const pauseIcon = '<svg class="i" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg>';
 		let actions;
 		if (s.working) {
-			actions = [`<button class="btn" id="pause" type="button">${pauseIcon}Приостановить</button>`, `<button class="btn btn-primary" id="finish-open" type="button">${icon('check')}Завершить работу</button>`, moveButton];
+			actions = [`<button class="btn" id="pause" type="button">${pauseIcon}Приостановить</button>`, `<button class="btn btn-primary" id="finish-open" type="button">${icon('check')}Завершить работу</button>`, moveButton, leadLink];
 		} else if (s.canTake) {
-			actions = [`<a class="btn" href="${back}">Назад</a>`, `<button class="btn btn-primary" id="take" type="button">${icon('play')}Взять в работу</button>`, moveButton];
+			actions = [`<a class="btn" href="${back}">Назад</a>`, `<button class="btn btn-primary" id="take" type="button">${icon('play')}Взять в работу</button>`, moveButton, leadLink];
 		} else {
-			actions = [`<a class="btn" href="${back}">Назад</a>`, moveButton];
+			actions = [`<a class="btn" href="${back}">Назад</a>`, moveButton, leadLink];
 		}
 		$('#t-actions').innerHTML = actions.join('');
 
