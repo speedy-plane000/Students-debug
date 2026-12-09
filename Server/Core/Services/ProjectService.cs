@@ -97,6 +97,15 @@ public class ProjectService : IProjectService
         {
             return new Result<int>(ErrorType.BadRequest, "Project name does not match");
         }
+        var tickets = await context.Tickets
+            .Where(t => t.ProjectId == projectId)
+            .ToListAsync();
+
+        if (tickets.Count > 0)
+        {
+            context.Tickets.RemoveRange(tickets);
+            await context.SaveChangesAsync();
+        }
 
         context.Projects.Remove(project);
         await context.SaveChangesAsync();
