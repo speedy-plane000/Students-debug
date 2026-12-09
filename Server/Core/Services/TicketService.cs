@@ -400,7 +400,14 @@ public class TicketService : ITicketService
         };
         await context.HistoryEntries.AddAsync(history);
 
-        await context.SaveChangesAsync();
+        try
+        {
+            await context.SaveChangesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            return new Result<int>(ErrorType.Conflict, "Ticket is already taken");
+        }
 
         return new Result<int>(1);
     }
