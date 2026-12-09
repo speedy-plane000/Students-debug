@@ -271,7 +271,7 @@ public class TicketService : ITicketService
         }
         else
         {
-            ticket.Reservation = new ReservationEntity
+            var reservation = new ReservationEntity
             {
                 Id = Guid.NewGuid(),
                 DeveloperId = devMember.Id,
@@ -279,6 +279,8 @@ public class TicketService : ITicketService
                 TakenAt = DateTime.UtcNow,
                 TicketId = ticket.Id
             };
+            await context.Reservations.AddAsync(reservation);
+            ticket.Reservation = reservation;
         }
 
         ticket.Status = TicketStatus.Assigned;
@@ -376,7 +378,7 @@ public class TicketService : ITicketService
             return new Result<int>(ErrorType.Conflict, "Ticket is not available to take");
         }
 
-        ticket.Reservation = new ReservationEntity
+        var reservation = new ReservationEntity
         {
             Id = Guid.NewGuid(),
             DeveloperId = caller.Id,
@@ -384,6 +386,8 @@ public class TicketService : ITicketService
             TakenAt = DateTime.UtcNow,
             TicketId = ticket.Id
         };
+        await context.Reservations.AddAsync(reservation);
+        ticket.Reservation = reservation;
         ticket.Status = TicketStatus.InProgress;
 
         var history = new HistoryEntryEntity
