@@ -2,9 +2,11 @@ const Api = (() => {
 	const SESSION_KEY = 'kontur.session.v2';
 	const isLocalApiOrigin = location.protocol === 'http:' || location.protocol === 'https:';
 	const isLoopbackHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
-	const baseUrl = isLocalApiOrigin && (location.port === '5151' || (isLoopbackHost && location.port === '7163'))
-		? ''
-		: (isLocalApiOrigin && isLoopbackHost ? `http://${location.hostname}:5151` : 'http://localhost:5151');
+	const baseUrl = !isLocalApiOrigin
+		? 'http://localhost:5151'
+		: (!isLoopbackHost || location.port === '5151' || location.port === '7163'
+			? ''
+			: `http://${location.hostname}:5151`);
 
 	const ROLE_TO_UI = { Lead: 'manager', Developer: 'developer', Tester: 'tester' };
 	const ROLE_TO_API = { manager: 'Lead', developer: 'Developer', tester: 'Tester' };

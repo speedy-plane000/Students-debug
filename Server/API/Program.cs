@@ -79,6 +79,12 @@ builder.Services.AddScoped<INotificationService, NotificationService>();
 
 var app = builder.Build();
 
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<DebugDbContext>();
+    db.Database.Migrate();
+}
+
 var clientPath = Path.GetFullPath(Path.Combine(app.Environment.ContentRootPath, "..", "..", "Client"));
 if (Directory.Exists(clientPath))
 {
